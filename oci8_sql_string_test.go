@@ -3,7 +3,9 @@ package oci8
 import (
 	"context"
 	"database/sql"
+	"strconv"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -3407,4 +3409,55 @@ func TestDestructiveStringColumnTypes(t *testing.T) {
 		t.Error("ScanType does not match -", columnTypes[columnNum].ScanType())
 	}
 
+}
+
+// TestSelectDualStringConcurrentBindLength checks that a string bound into the
+// select list is not truncated when several sessions execute the same new
+// statement concurrently with growing bind lengths (Oracle bind length buckets
+// of 32, 128, 2000 bytes).
+func TestSelectDualStringConcurrentBindLength(t *testing.T) {
+	if TestDisableDatabase {
+		t.SkipNow()
+	}
+
+	values := []string{
+		"abc", "abcdefghijklmnopqrstuvwxyz",
+		strings.Repeat("a", 53), strings.Repeat("a", 100), strings.Repeat("a", 1000), strings.Repeat("a", 2000),
+		"здравейсвят кодировка", "一二三 提取的列值被截断",
+	}
+
+	for cycle := 0; cycle < 20; cycle++ {
+		// a statement text not seen before, so the server builds new child cursors
+		query := "select /* concurrent bind length " + TestTimeString + " " + strconv.Itoa(cycle) + " */ :1 from dual"
+		var wg sync.WaitGroup
+		start := make(chan struct{})
+		for session := 0; session < 2; session++ {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				<-start
+				ctx, cancel := context.WithTimeout(context.Background(), TestContextTimeout)
+				defer cancel()
+				stmt, err := TestDB.PrepareContext(ctx, query)
+				if err != nil {
+					t.Errorf("prepare error: %v", err)
+					return
+				}
+				defer stmt.Close()
+				for _, value := range values {
+					var result string
+					err = stmt.QueryRowContext(ctx, value).Scan(&result)
+					if err != nil {
+						t.Errorf("query error: %v", err)
+						return
+					}
+					if result != value {
+						t.Errorf("cycle %d: sent %d bytes, received %d bytes", cycle, len(value), len(result))
+					}
+				}
+			}()
+		}
+		close(start)
+		wg.Wait()
+	}
 }

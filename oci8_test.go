@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"reflect"
+	"strconv"
 	"sync"
 	"testing"
 	"time"
@@ -240,5 +241,66 @@ func TestParseDSN(t *testing.T) {
 		if !reflect.DeepEqual(actualDSN, tt.expectedDSN) {
 			t.Errorf("ParseDSN(%s): expected %+v, actual %+v", tt.dsnString, tt.expectedDSN, actualDSN)
 		}
+	}
+}
+
+func TestLastInsertIdRegistry(t *testing.T) {
+	r1 := &Result{rowid: "AAAR3sAAEAAAACXAAA"}
+	r2 := &Result{rowid: "AAAR3sAAEAAAACXAAB"}
+
+	id1, err := r1.LastInsertId()
+	if err != nil {
+		t.Fatal(err)
+	}
+	id2, err := r2.LastInsertId()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if id1 <= 0 || id2 <= 0 || id1 == id2 {
+		t.Fatalf("ids not unique and positive: %d, %d", id1, id2)
+	}
+	if again, _ := r1.LastInsertId(); again != id1 {
+		t.Errorf("second LastInsertId = %d, want %d", again, id1)
+	}
+	if got := GetLastInsertId(id1); got != r1.rowid {
+		t.Errorf("GetLastInsertId(id1) = %q, want %q", got, r1.rowid)
+	}
+	if got := GetLastInsertId(id2); got != r2.rowid {
+		t.Errorf("GetLastInsertId(id2) = %q, want %q", got, r2.rowid)
+	}
+	for _, id := range []int64{0, -1, id2 + 1000000} {
+		if got := GetLastInsertId(id); got != "" {
+			t.Errorf("GetLastInsertId(%d) = %q, want empty", id, got)
+		}
+	}
+
+	// an error result gets no id
+	if id, err := (&Result{rowidErr: ErrNoRowid}).LastInsertId(); id != 0 || err != ErrNoRowid {
+		t.Errorf("LastInsertId with error = %d, %v", id, err)
+	}
+
+	// after lastInsertIDSize newer ids, id1 is gone and does not resolve to another rowid
+	var last *Result
+	for i := 0; i < lastInsertIDSize; i++ {
+		last = &Result{rowid: "row" + strconv.Itoa(i)}
+		if _, err := last.LastInsertId(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := GetLastInsertId(id1); got != "" {
+		t.Errorf("evicted GetLastInsertId(id1) = %q, want empty", got)
+	}
+	lastID, _ := last.LastInsertId()
+	// asking an evicted result again registers it under a new id without
+	// overwriting the newest entry
+	newID1, _ := r1.LastInsertId()
+	if newID1 == id1 {
+		t.Errorf("evicted result kept its id %d", id1)
+	}
+	if got := GetLastInsertId(newID1); got != r1.rowid {
+		t.Errorf("GetLastInsertId(newID1) = %q, want %q", got, r1.rowid)
+	}
+	if got := GetLastInsertId(lastID); got != last.rowid {
+		t.Errorf("GetLastInsertId(lastID) = %q, want %q", got, last.rowid)
 	}
 }

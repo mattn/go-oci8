@@ -114,9 +114,10 @@ var (
 // Load opens the OCI shared library and binds the functions used by go-oci8.
 // It is safe to call more than once; only the first call does any work.
 //
-// The library is looked up in this order: the path in GO_OCI8_LIBRARY,
-// $ORACLE_HOME/lib (or $ORACLE_HOME on Windows), then the system search path
-// (LD_LIBRARY_PATH, DYLD_LIBRARY_PATH, PATH, ...).
+// If GO_OCI8_LIBRARY is set, only that path is tried. Otherwise the library
+// is looked up in $ORACLE_HOME/lib ($ORACLE_HOME and $ORACLE_HOME/bin on
+// Windows), then in the system search path (LD_LIBRARY_PATH, DYLD_LIBRARY_PATH,
+// PATH, ...).
 func Load() error {
 	loadOnce.Do(func() {
 		loadErr = load()

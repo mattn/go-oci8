@@ -26,18 +26,30 @@ go-oci8 does not use cgo. The OCI library is loaded at run time with
 or pkg-config are needed, and it builds with `CGO_ENABLED=0` and cross compiles.
 Go 1.25 or later is required.
 
-The OCI library is looked up on the first connection, in this order:
+The OCI library (`libclntsh.so` on Linux, `libclntsh.dylib` on macOS, `oci.dll`
+on Windows) is loaded on the first connection:
 
-1. the path in the environment variable `GO_OCI8_LIBRARY`, if set
-2. `$ORACLE_HOME/lib` (`$ORACLE_HOME` or `$ORACLE_HOME/bin` on Windows)
-3. the system library search path: `LD_LIBRARY_PATH` on Linux, `DYLD_LIBRARY_PATH` on macOS, `PATH` on Windows
+- If the environment variable `GO_OCI8_LIBRARY` is set, only that path is tried, e.g.
+  `GO_OCI8_LIBRARY=/opt/oracle/instantclient_23_26/libclntsh.so`.
+- Otherwise `$ORACLE_HOME/lib` (`$ORACLE_HOME` and `$ORACLE_HOME/bin` on Windows) is
+  tried first, then the system library search path: `LD_LIBRARY_PATH` or
+  `ldconfig` on Linux, `DYLD_LIBRARY_PATH` on macOS, the DLL search path
+  (including `PATH`) on Windows.
 
-The library name is `libclntsh.so` on Linux, `libclntsh.dylib` on macOS and `oci.dll` on Windows.
-If it cannot be found, `sql.Open` succeeds but the first connection returns an error.
+If the library cannot be loaded, `sql.Open` still succeeds but the first
+connection (e.g. `db.Ping()`) returns an error saying so.
 
 `CGO_ENABLED=0` builds are supported on linux/amd64, linux/arm64, darwin/amd64,
 darwin/arm64 and windows. On other platforms build with `CGO_ENABLED=1`
 (still no Oracle SDK needed).
+
+### Upgrading from the cgo version
+
+Earlier versions were built with cgo. If you upgrade:
+
+- `oci8.pc`, `PKG_CONFIG_PATH`, the `noPkgConfig` build tag and `CGO_CFLAGS`/`CGO_LDFLAGS` are no longer used and can be removed.
+- The Instant Client SDK package is no longer needed; Basic or Basic Light is enough.
+- The library must be findable at run time as described above (this was already needed before for the dynamic linker).
 
 Try the simple select example:
 

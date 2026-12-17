@@ -99,6 +99,7 @@ type (
 		rowsAffectedErr error
 		rowid           string
 		rowidErr        error
+		lastInsertID    int64 // id handed out by LastInsertId, 0 if none yet
 		stmt            *Stmt
 	}
 

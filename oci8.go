@@ -9,6 +9,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unsafe"
 
@@ -424,14 +425,58 @@ func (drv *DriverStruct) Open(dsnString string) (driver.Conn, error) {
 	return &conn, nil
 }
 
-// GetLastInsertId returns rowid from LastInsertId
-func GetLastInsertId(id int64) string {
-	return *(*string)(unsafe.Pointer(uintptr(id)))
+// lastInsertIDSize is how many rowids handed out by LastInsertId are kept
+// for GetLastInsertId.
+const lastInsertIDSize = 4096
+
+// lastInsertIDs maps the ids returned by Result.LastInsertId to rowids. It is
+// a ring of the most recent lastInsertIDSize entries; each slot records its id
+// so that a lookup of an overwritten id fails instead of returning another
+// row's rowid.
+var lastInsertIDs struct {
+	sync.Mutex
+	last    int64
+	entries [lastInsertIDSize]struct {
+		id    int64
+		rowid string
+	}
 }
 
-// LastInsertId returns last inserted ID
+// GetLastInsertId returns the rowid for an id returned by LastInsertId.
+// The rowids of the most recent 4096 LastInsertId calls in the process are
+// kept; for an older or unknown id it returns an empty string.
+func GetLastInsertId(id int64) string {
+	if id <= 0 {
+		return ""
+	}
+	lastInsertIDs.Lock()
+	defer lastInsertIDs.Unlock()
+	entry := &lastInsertIDs.entries[id%lastInsertIDSize]
+	if entry.id != id {
+		return ""
+	}
+	return entry.rowid
+}
+
+// LastInsertId returns a unique id for the rowid of the inserted row. Pass it
+// to GetLastInsertId to get the rowid.
 func (result *Result) LastInsertId() (int64, error) {
-	return int64(uintptr(unsafe.Pointer(&result.rowid))), result.rowidErr
+	if result.rowidErr != nil {
+		return 0, result.rowidErr
+	}
+	lastInsertIDs.Lock()
+	defer lastInsertIDs.Unlock()
+	if result.lastInsertID != 0 && lastInsertIDs.entries[result.lastInsertID%lastInsertIDSize].id == result.lastInsertID {
+		return result.lastInsertID, nil
+	}
+	// first call, or the entry was overwritten since: register under a new id
+	// (reusing the old one would overwrite a newer entry in its slot)
+	lastInsertIDs.last++
+	result.lastInsertID = lastInsertIDs.last
+	entry := &lastInsertIDs.entries[result.lastInsertID%lastInsertIDSize]
+	entry.id = result.lastInsertID
+	entry.rowid = result.rowid
+	return result.lastInsertID, nil
 }
 
 // RowsAffected returns rows affected

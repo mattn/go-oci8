@@ -11,94 +11,49 @@ Golang Oracle database driver conforming to the Go database/sql interface
 
 ## Installation
 
-Install Oracle full client or Instant Client:
+Install Oracle Instant Client (Basic or Basic Light is enough; the SDK is not needed) or a full Oracle client:
 
-https://www.oracle.com/technetwork/database/database-technologies/instant-client/downloads/index.html
+https://www.oracle.com/database/technologies/instant-client/downloads.html
 
-Install a C/C++ compiler
-
-Install pkg-config, edit your package config file oci8.pc (examples below), then set environment variable PKG_CONFIG_PATH to oci8.pc file location
-(Or can use Go tag noPkgConfig then setup environment variables CGO_CFLAGS and CGO_LDFLAGS)
-
-Go get with Go version 1.9 or higher
+Then:
 
 ```
 go get github.com/mattn/go-oci8
 ```
 
+go-oci8 does not use cgo. The OCI library is loaded at run time with
+[purego](https://github.com/ebitengine/purego), so no C compiler, SDK headers
+or pkg-config are needed, and it builds with `CGO_ENABLED=0` and cross compiles.
+Go 1.25 or later is required.
+
+The OCI library (`libclntsh.so` on Linux, `libclntsh.dylib` on macOS, `oci.dll`
+on Windows) is loaded on the first connection:
+
+- If the environment variable `GO_OCI8_LIBRARY` is set, only that path is tried, e.g.
+  `GO_OCI8_LIBRARY=/opt/oracle/instantclient_23_26/libclntsh.so`.
+- Otherwise `$ORACLE_HOME/lib` (`$ORACLE_HOME` and `$ORACLE_HOME/bin` on Windows) is
+  tried first, then the system library search path: `LD_LIBRARY_PATH` or
+  `ldconfig` on Linux, `DYLD_LIBRARY_PATH` on macOS, the DLL search path
+  (including `PATH`) on Windows.
+
+If the library cannot be loaded, `sql.Open` still succeeds but the first
+connection (e.g. `db.Ping()`) returns an error saying so.
+
+`CGO_ENABLED=0` builds are supported on linux/amd64, linux/arm64, darwin/amd64,
+darwin/arm64 and windows. On other platforms build with `CGO_ENABLED=1`
+(still no Oracle SDK needed).
+
+### Upgrading from the cgo version
+
+Earlier versions were built with cgo. If you upgrade:
+
+- `oci8.pc`, `PKG_CONFIG_PATH`, the `noPkgConfig` build tag and `CGO_CFLAGS`/`CGO_LDFLAGS` are no longer used and can be removed.
+- The Instant Client SDK package is no longer needed; Basic or Basic Light is enough.
+- The library must be findable at run time as described above (this was already needed before for the dynamic linker).
+
 Try the simple select example:
 
 https://godoc.org/github.com/mattn/go-oci8#example-package--SqlSelect
-
-If you have a build error it is normaly because of a misconfiguration, make sure to search close issues for help
-
-
-## oci8.pc Examples
-
-### Windows
-
-```
-prefix=/devel/target/XXXXXXXXXXXXXXXXXXXXXXXXXX
-exec_prefix=${prefix}
-libdir=C:/app/instantclient_12_2/sdk/oci/lib/msvc
-includedir=C:/app/instantclient_12_2/sdk/include
-
-glib_genmarshal=glib-genmarshal
-gobject_query=gobject-query
-glib_mkenums=glib-mkenums
-
-Name: oci8
-Description: oci8 library
-Libs: -L${libdir} -loci
-Cflags: -I${includedir}
-Version: 12.2
-```
-
-### Linux
-
-```
-prefix=/devel/target/XXXXXXXXXXXXXXXXXXXXXXXXXX
-exec_prefix=${prefix}
-libdir=/usr/lib/oracle/12.2/client64/lib
-includedir=/usr/include/oracle/12.2/client64
-
-glib_genmarshal=glib-genmarshal
-gobject_query=gobject-query
-glib_mkenums=glib-mkenums
-
-Name: oci8
-Description: oci8 library
-Libs: -L${libdir} -lclntsh
-Cflags: -I${includedir}
-Version: 12.2
-```
-
-### MacOs
-
-Please install `pkg-config` with [`brew`](https://brew.sh/) if not already present.
-Download the instant client and the sdk and unpack it e.g. in your
-`Downloads` folder and create therein a file names `oci8.pc`.
-Please replace `<username>` with your actual username.
-
-```
-prefixdir=/Users/<username>/Downloads/instantclient_12_2/
-libdir=${prefixdir}
-includedir=${prefixdir}/sdk/include
-
-Name: OCI
-Description: Oracle database driver
-Version: 12.2
-Libs: -L${libdir} -lclntsh
-Cflags: -I${includedir}
-```
-
-You also have to set these environment variables
-(e.g. permanently by adding them to your `.bashrc`)
-
-```
-export LD_LIBRARY_PATH=/Users/<username>/Downloads/instantclient_12_2
-export PKG_CONFIG_PATH=/Users/<username>/Downloads/instantclient_12_2
-```
 
 ## SQL Examples
 

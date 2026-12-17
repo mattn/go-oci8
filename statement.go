@@ -1,8 +1,5 @@
 package oci8
 
-// #include "oci8.go.h"
-import "C"
-
 import (
 	"context"
 	"database/sql"
@@ -11,6 +8,8 @@ import (
 	"strings"
 	"time"
 	"unsafe"
+
+	"github.com/mattn/go-oci8/internal/oci"
 )
 
 // Close closes the statement
@@ -20,25 +19,25 @@ func (stmt *Stmt) Close() error {
 	}
 	stmt.closed = true
 
-	var result C.sword
+	var result sword
 	if stmt.cacheKey == "" {
-		result = C.OCIStmtRelease(
+		result = oci.OCIStmtRelease(
 			stmt.stmt,           // statement handle
 			stmt.conn.errHandle, // error handle
 			nil,                 // key to be associated with the statement in the cache
-			C.ub4(0),            // length of the key
+			ub4(0),              // length of the key
 			stmt.releaseMode,    // mode
 		)
 	} else {
 		cacheKeyP := cString(stmt.cacheKey)
-		defer C.free(unsafe.Pointer(cacheKeyP))
+		defer oci.Free(unsafe.Pointer(cacheKeyP))
 
-		result = C.OCIStmtRelease(
-			stmt.stmt,                 // statement handle
-			stmt.conn.errHandle,       // error handle
-			cacheKeyP,                 // key to be associated with the statement in the cache
-			C.ub4(len(stmt.cacheKey)), // length of the key
-			stmt.releaseMode,          // mode
+		result = oci.OCIStmtRelease(
+			stmt.stmt,               // statement handle
+			stmt.conn.errHandle,     // error handle
+			cacheKeyP,               // key to be associated with the statement in the cache
+			ub4(len(stmt.cacheKey)), // length of the key
+			stmt.releaseMode,        // mode
 		)
 	}
 
@@ -84,9 +83,9 @@ func (stmt *Stmt) bindValues(values []driver.Value, namedValues []driver.NamedVa
 
 		var valueInterface interface{}
 		var sbind bindStruct
-		sbind.length = (*C.ub2)(C.malloc(C.sizeof_ub2))
+		sbind.length = (*ub2)(oci.Malloc(2))
 		*sbind.length = 0
-		sbind.indicator = (*C.sb2)(C.malloc(C.sizeof_sb2))
+		sbind.indicator = (*sb2)(oci.Malloc(2))
 		*sbind.indicator = 0
 
 		if useValues {
@@ -125,7 +124,7 @@ func (stmt *Stmt) bindValues(values []driver.Value, namedValues []driver.NamedVa
 		switch value := valueInterface.(type) {
 
 		case nil:
-			sbind.dataType = C.SQLT_AFC
+			sbind.dataType = oci.SQLT_AFC
 			sbind.pbuf = nil
 			sbind.maxSize = 0
 			*sbind.indicator = -1 // set to null
@@ -135,32 +134,32 @@ func (stmt *Stmt) bindValues(values []driver.Value, namedValues []driver.NamedVa
 
 				if len(value) > 32767 {
 					var lobP *unsafe.Pointer
-					lobP, _, err = stmt.conn.ociDescriptorAlloc(C.OCI_DTYPE_LOB, 0)
+					lobP, _, err = stmt.conn.ociDescriptorAlloc(oci.OCI_DTYPE_LOB, 0)
 					if err != nil {
 						freeBinds(binds)
 						return nil, err
 					}
-					sbind.dataType = C.SQLT_BLOB
+					sbind.dataType = oci.SQLT_BLOB
 					sbind.pbuf = unsafe.Pointer(lobP)
-					sbind.maxSize = C.sb4(sizeOfNilPointer)
-					*sbind.length = C.ub2(sizeOfNilPointer)
-					lobLocator := (**C.OCILobLocator)(sbind.pbuf)
-					err = stmt.conn.ociLobCreateTemporary(*lobLocator, C.SQLCS_IMPLICIT, C.OCI_TEMP_BLOB)
+					sbind.maxSize = sb4(sizeOfNilPointer)
+					*sbind.length = ub2(sizeOfNilPointer)
+					lobLocator := (**oci.OCILobLocator)(sbind.pbuf)
+					err = stmt.conn.ociLobCreateTemporary(*lobLocator, oci.SQLCS_IMPLICIT, oci.OCI_TEMP_BLOB)
 					if err != nil {
 						freeBinds(binds)
 						return nil, err
 					}
-					err = stmt.conn.ociLobWrite(*lobLocator, C.SQLCS_IMPLICIT, value)
+					err = stmt.conn.ociLobWrite(*lobLocator, oci.SQLCS_IMPLICIT, value)
 					if err != nil {
 						freeBinds(binds)
 						return nil, err
 					}
 				} else {
-					sbind.dataType = C.SQLT_BIN
+					sbind.dataType = oci.SQLT_BIN
 					sbind.pbuf = unsafe.Pointer(cByteN(value, 32768))
 					sbind.maxSize = 32767
 					if sbind.out.In && !isNill {
-						*sbind.length = C.ub2(len(value))
+						*sbind.length = ub2(len(value))
 					} else {
 						*sbind.indicator = -1 // set to null
 					}
@@ -170,39 +169,39 @@ func (stmt *Stmt) bindValues(values []driver.Value, namedValues []driver.NamedVa
 
 				if len(value) > 32767 {
 					var lobP *unsafe.Pointer
-					lobP, _, err = stmt.conn.ociDescriptorAlloc(C.OCI_DTYPE_LOB, 0)
+					lobP, _, err = stmt.conn.ociDescriptorAlloc(oci.OCI_DTYPE_LOB, 0)
 					if err != nil {
 						freeBinds(binds)
 						return nil, err
 					}
-					sbind.dataType = C.SQLT_BLOB
+					sbind.dataType = oci.SQLT_BLOB
 					sbind.pbuf = unsafe.Pointer(lobP)
-					sbind.maxSize = C.sb4(sizeOfNilPointer)
-					*sbind.length = C.ub2(sizeOfNilPointer)
-					lobLocator := (**C.OCILobLocator)(sbind.pbuf)
-					err = stmt.conn.ociLobCreateTemporary(*lobLocator, C.SQLCS_IMPLICIT, C.OCI_TEMP_BLOB)
+					sbind.maxSize = sb4(sizeOfNilPointer)
+					*sbind.length = ub2(sizeOfNilPointer)
+					lobLocator := (**oci.OCILobLocator)(sbind.pbuf)
+					err = stmt.conn.ociLobCreateTemporary(*lobLocator, oci.SQLCS_IMPLICIT, oci.OCI_TEMP_BLOB)
 					if err != nil {
 						freeBinds(binds)
 						return nil, err
 					}
-					err = stmt.conn.ociLobWrite(*lobLocator, C.SQLCS_IMPLICIT, value)
+					err = stmt.conn.ociLobWrite(*lobLocator, oci.SQLCS_IMPLICIT, value)
 					if err != nil {
 						freeBinds(binds)
 						return nil, err
 					}
 				} else {
-					sbind.dataType = C.SQLT_BIN
+					sbind.dataType = oci.SQLT_BIN
 					sbind.pbuf = unsafe.Pointer(cByte(value))
-					sbind.maxSize = C.sb4(len(value))
-					*sbind.length = C.ub2(len(value))
+					sbind.maxSize = sb4(len(value))
+					*sbind.length = ub2(len(value))
 				}
 
 			}
 
 		case time.Time:
-			sbind.dataType = C.SQLT_TIMESTAMP_TZ
-			sbind.maxSize = C.sb4(sizeOfNilPointer)
-			*sbind.length = C.ub2(sizeOfNilPointer)
+			sbind.dataType = oci.SQLT_TIMESTAMP_TZ
+			sbind.maxSize = sb4(sizeOfNilPointer)
+			*sbind.length = ub2(sizeOfNilPointer)
 
 			dateTimePP, err := stmt.conn.timeToOCIDateTime(&value)
 			if err != nil {
@@ -217,32 +216,32 @@ func (stmt *Stmt) bindValues(values []driver.Value, namedValues []driver.NamedVa
 
 				if len(value) > 32767 {
 					var lobP *unsafe.Pointer
-					lobP, _, err = stmt.conn.ociDescriptorAlloc(C.OCI_DTYPE_LOB, 0)
+					lobP, _, err = stmt.conn.ociDescriptorAlloc(oci.OCI_DTYPE_LOB, 0)
 					if err != nil {
 						freeBinds(binds)
 						return nil, err
 					}
-					sbind.dataType = C.SQLT_CLOB
+					sbind.dataType = oci.SQLT_CLOB
 					sbind.pbuf = unsafe.Pointer(lobP)
-					sbind.maxSize = C.sb4(sizeOfNilPointer)
-					*sbind.length = C.ub2(sizeOfNilPointer)
-					lobLocator := (**C.OCILobLocator)(sbind.pbuf)
-					err = stmt.conn.ociLobCreateTemporary(*lobLocator, C.SQLCS_IMPLICIT, C.OCI_TEMP_CLOB)
+					sbind.maxSize = sb4(sizeOfNilPointer)
+					*sbind.length = ub2(sizeOfNilPointer)
+					lobLocator := (**oci.OCILobLocator)(sbind.pbuf)
+					err = stmt.conn.ociLobCreateTemporary(*lobLocator, oci.SQLCS_IMPLICIT, oci.OCI_TEMP_CLOB)
 					if err != nil {
 						freeBinds(binds)
 						return nil, err
 					}
-					err = stmt.conn.ociLobWrite(*lobLocator, C.SQLCS_IMPLICIT, []byte(value))
+					err = stmt.conn.ociLobWrite(*lobLocator, oci.SQLCS_IMPLICIT, []byte(value))
 					if err != nil {
 						freeBinds(binds)
 						return nil, err
 					}
 				} else {
-					sbind.dataType = C.SQLT_CHR
+					sbind.dataType = oci.SQLT_CHR
 					sbind.pbuf = unsafe.Pointer(cStringN(value, 32768))
 					sbind.maxSize = 32767
 					if sbind.out.In && !isNill {
-						*sbind.length = C.ub2(len(value))
+						*sbind.length = ub2(len(value))
 					} else {
 						*sbind.indicator = -1 // set to null
 					}
@@ -252,22 +251,22 @@ func (stmt *Stmt) bindValues(values []driver.Value, namedValues []driver.NamedVa
 
 				if len(value) > 32767 {
 					var lobP *unsafe.Pointer
-					lobP, _, err = stmt.conn.ociDescriptorAlloc(C.OCI_DTYPE_LOB, 0)
+					lobP, _, err = stmt.conn.ociDescriptorAlloc(oci.OCI_DTYPE_LOB, 0)
 					if err != nil {
 						freeBinds(binds)
 						return nil, err
 					}
-					sbind.dataType = C.SQLT_CLOB
+					sbind.dataType = oci.SQLT_CLOB
 					sbind.pbuf = unsafe.Pointer(lobP)
-					sbind.maxSize = C.sb4(sizeOfNilPointer)
-					*sbind.length = C.ub2(sizeOfNilPointer)
-					lobLocator := (**C.OCILobLocator)(sbind.pbuf)
-					err = stmt.conn.ociLobCreateTemporary(*lobLocator, C.SQLCS_IMPLICIT, C.OCI_TEMP_CLOB)
+					sbind.maxSize = sb4(sizeOfNilPointer)
+					*sbind.length = ub2(sizeOfNilPointer)
+					lobLocator := (**oci.OCILobLocator)(sbind.pbuf)
+					err = stmt.conn.ociLobCreateTemporary(*lobLocator, oci.SQLCS_IMPLICIT, oci.OCI_TEMP_CLOB)
 					if err != nil {
 						freeBinds(binds)
 						return nil, err
 					}
-					err = stmt.conn.ociLobWrite(*lobLocator, C.SQLCS_IMPLICIT, []byte(value))
+					err = stmt.conn.ociLobWrite(*lobLocator, oci.SQLCS_IMPLICIT, []byte(value))
 					if err != nil {
 						freeBinds(binds)
 						return nil, err
@@ -284,10 +283,10 @@ func (stmt *Stmt) bindValues(values []driver.Value, namedValues []driver.NamedVa
 					if len(value) > size {
 						size = 32767
 					}
-					sbind.dataType = C.SQLT_AFC
+					sbind.dataType = oci.SQLT_AFC
 					sbind.pbuf = unsafe.Pointer(cStringN(value, size+1))
-					sbind.maxSize = C.sb4(size)
-					*sbind.length = C.ub2(len(value))
+					sbind.maxSize = sb4(size)
+					*sbind.length = ub2(len(value))
 				}
 
 			}
@@ -318,7 +317,7 @@ func (stmt *Stmt) bindValues(values []driver.Value, namedValues []driver.NamedVa
 			case uintptr:
 				intValue = int64(v)
 			}
-			sbind.dataType = C.SQLT_INT
+			sbind.dataType = oci.SQLT_INT
 			sbind.pbuf = cInt64(intValue)
 			sbind.maxSize = 8
 			*sbind.length = 8
@@ -334,7 +333,7 @@ func (stmt *Stmt) bindValues(values []driver.Value, namedValues []driver.NamedVa
 			case float64:
 				floatValue = v
 			}
-			sbind.dataType = C.SQLT_BDOUBLE
+			sbind.dataType = oci.SQLT_BDOUBLE
 			sbind.pbuf = cFloat64(floatValue)
 			sbind.maxSize = 8
 			*sbind.length = 8
@@ -343,7 +342,7 @@ func (stmt *Stmt) bindValues(values []driver.Value, namedValues []driver.NamedVa
 			}
 
 		case bool: // oracle does not have bool, handle as 0/1 int
-			sbind.dataType = C.SQLT_INT
+			sbind.dataType = oci.SQLT_INT
 			if value {
 				sbind.pbuf = unsafe.Pointer(cByte([]byte{1}))
 			} else {
@@ -358,17 +357,17 @@ func (stmt *Stmt) bindValues(values []driver.Value, namedValues []driver.NamedVa
 		default:
 			if isOut {
 				// TODO: should this error instead of setting to null?
-				sbind.dataType = C.SQLT_AFC
+				sbind.dataType = oci.SQLT_AFC
 				sbind.pbuf = nil
 				sbind.maxSize = 0
 				*sbind.length = 0
 				*sbind.indicator = -1 // set to null
 			} else {
 				d := fmt.Sprintf("%v", value)
-				sbind.dataType = C.SQLT_AFC
-				sbind.pbuf = unsafe.Pointer(C.CString(d))
-				sbind.maxSize = C.sb4(len(d))
-				*sbind.length = C.ub2(len(d))
+				sbind.dataType = oci.SQLT_AFC
+				sbind.pbuf = unsafe.Pointer(oci.CString(d))
+				sbind.maxSize = sb4(len(d))
+				*sbind.length = ub2(len(d))
 			}
 		}
 
@@ -376,7 +375,7 @@ func (stmt *Stmt) bindValues(values []driver.Value, namedValues []driver.NamedVa
 		binds = append(binds, sbind)
 
 		if useValues || len(namedValues[i].Name) < 1 {
-			err = stmt.ociBindByPos(C.ub4(i+1), &sbind)
+			err = stmt.ociBindByPos(ub4(i+1), &sbind)
 			// TODO: should we use namedValues[i]Ordinal?
 		} else {
 			err = stmt.ociBindByName([]byte(":"+namedValues[i].Name), &sbind)
@@ -417,21 +416,21 @@ func (stmt *Stmt) QueryContext(ctx context.Context, namedValues []driver.NamedVa
 func (stmt *Stmt) query(binds []bindStruct) (driver.Rows, error) {
 	defer freeBinds(binds)
 
-	var stmtType C.ub2
-	_, err := stmt.ociAttrGet(unsafe.Pointer(&stmtType), C.OCI_ATTR_STMT_TYPE)
+	var stmtType ub2
+	_, err := stmt.ociAttrGet(unsafe.Pointer(&stmtType), oci.OCI_ATTR_STMT_TYPE)
 	if err != nil {
 		return nil, err
 	}
 
-	iter := C.ub4(1)
-	if stmtType == C.OCI_STMT_SELECT {
+	iter := ub4(1)
+	if stmtType == oci.OCI_STMT_SELECT {
 		iter = 0
 	}
 
 	if stmt.conn.prefetchRows != 1 {
 		prefetchRows := stmt.conn.prefetchRows
 		// OCI_ATTR_PREFETCH_ROWS sets the number of top level rows to be prefetched. The default value is 1 row. Value of 0 seems to mean only prefetch memory size limits the number of rows to prefetch.
-		err = stmt.conn.ociAttrSet(unsafe.Pointer(stmt.stmt), C.OCI_HTYPE_STMT, unsafe.Pointer(&prefetchRows), 0, C.OCI_ATTR_PREFETCH_ROWS)
+		err = stmt.conn.ociAttrSet(unsafe.Pointer(stmt.stmt), oci.OCI_HTYPE_STMT, unsafe.Pointer(&prefetchRows), 0, oci.OCI_ATTR_PREFETCH_ROWS)
 		if err != nil {
 			return nil, err
 		}
@@ -441,15 +440,15 @@ func (stmt *Stmt) query(binds []bindStruct) (driver.Rows, error) {
 		prefetchMemory := stmt.conn.prefetchMemory
 		// OCI_ATTR_PREFETCH_MEMORY sets the memory level for top level rows to be prefetched. Rows up to the specified top level row count are fetched if it occupies no more than the specified memory usage limit.
 		// The default value is 0, which means that memory size is not included in computing the number of rows to prefetch.
-		err = stmt.conn.ociAttrSet(unsafe.Pointer(stmt.stmt), C.OCI_HTYPE_STMT, unsafe.Pointer(&prefetchMemory), 0, C.OCI_ATTR_PREFETCH_MEMORY)
+		err = stmt.conn.ociAttrSet(unsafe.Pointer(stmt.stmt), oci.OCI_HTYPE_STMT, unsafe.Pointer(&prefetchMemory), 0, oci.OCI_ATTR_PREFETCH_MEMORY)
 		if err != nil {
 			return nil, err
 		}
 	}
 
-	mode := C.ub4(C.OCI_DEFAULT)
+	mode := ub4(oci.OCI_DEFAULT)
 	if !stmt.conn.inTransaction {
-		mode = mode | C.OCI_COMMIT_ON_SUCCESS
+		mode = mode | oci.OCI_COMMIT_ON_SUCCESS
 	}
 
 	if stmt.ctx.Err() != nil {
@@ -483,8 +482,8 @@ func (stmt *Stmt) query(binds []bindStruct) (driver.Rows, error) {
 }
 
 func (stmt *Stmt) makeDefines() ([]defineStruct, error) {
-	var paramCountUb4 C.ub4 // number of columns in the select-list
-	_, err := stmt.ociAttrGet(unsafe.Pointer(&paramCountUb4), C.OCI_ATTR_PARAM_COUNT)
+	var paramCountUb4 ub4 // number of columns in the select-list
+	_, err := stmt.ociAttrGet(unsafe.Pointer(&paramCountUb4), oci.OCI_ATTR_PARAM_COUNT)
 	if err != nil {
 		return nil, err
 	}
@@ -498,67 +497,67 @@ func (stmt *Stmt) makeDefines() ([]defineStruct, error) {
 			return nil, stmt.ctx.Err()
 		}
 
-		var param *C.OCIParam
-		param, err = stmt.ociParamGet(C.ub4(i + 1))
+		var param *oci.OCIParam
+		param, err = stmt.ociParamGet(ub4(i + 1))
 		if err != nil {
 			freeDefines(defines)
 			return nil, err
 		}
-		defer C.OCIDescriptorFree(unsafe.Pointer(param), C.OCI_DTYPE_PARAM)
+		defer oci.OCIDescriptorFree(unsafe.Pointer(param), oci.OCI_DTYPE_PARAM)
 
-		var dataType C.ub2 // external datatype of the column: https://docs.oracle.com/cd/E11882_01/appdev.112/e10646/oci03typ.htm#CEGIEEJI
-		_, err = stmt.conn.ociAttrGet(param, unsafe.Pointer(&dataType), C.OCI_ATTR_DATA_TYPE)
+		var dataType ub2 // external datatype of the column: https://docs.oracle.com/cd/E11882_01/appdev.112/e10646/oci03typ.htm#CEGIEEJI
+		_, err = stmt.conn.ociAttrGet(param, unsafe.Pointer(&dataType), oci.OCI_ATTR_DATA_TYPE)
 		if err != nil {
 			freeDefines(defines)
 			return nil, err
 		}
 
-		var columnName *C.OraText // name of the column
-		var size C.ub4
-		size, err = stmt.conn.ociAttrGet(param, unsafe.Pointer(&columnName), C.OCI_ATTR_NAME)
+		var columnName *oci.OraText // name of the column
+		var size ub4
+		size, err = stmt.conn.ociAttrGet(param, unsafe.Pointer(&columnName), oci.OCI_ATTR_NAME)
 		if err != nil {
 			freeDefines(defines)
 			return nil, err
 		}
 		defines[i].name = cGoStringN(columnName, int(size))
 
-		var maxSize C.ub4 // Maximum size in bytes of the external data for the column. This can affect conversion buffer sizes.
-		_, err = stmt.conn.ociAttrGet(param, unsafe.Pointer(&maxSize), C.OCI_ATTR_DATA_SIZE)
+		var maxSize ub4 // Maximum size in bytes of the external data for the column. This can affect conversion buffer sizes.
+		_, err = stmt.conn.ociAttrGet(param, unsafe.Pointer(&maxSize), oci.OCI_ATTR_DATA_SIZE)
 		if err != nil {
 			freeDefines(defines)
 			return nil, err
 		}
 
-		defines[i].length = (*C.ub2)(C.malloc(C.sizeof_ub2))
+		defines[i].length = (*ub2)(oci.Malloc(2))
 		*defines[i].length = 0
-		defines[i].indicator = (*C.sb2)(C.malloc(C.sizeof_sb2))
+		defines[i].indicator = (*sb2)(oci.Malloc(2))
 		*defines[i].indicator = 0
 
 		// switch on dataType
 		switch dataType {
 
-		case C.SQLT_AFC, C.SQLT_CHR, C.SQLT_VCS, C.SQLT_AVC:
-			defines[i].dataType = C.SQLT_AFC
+		case oci.SQLT_AFC, oci.SQLT_CHR, oci.SQLT_VCS, oci.SQLT_AVC:
+			defines[i].dataType = oci.SQLT_AFC
 			// For a database with character set to ZHS16GBK the OCI C driver does not seem to report the correct max size, not sure exactly why.
 			// Doubling the max size of the buffer seems to fix the issue, not sure if there is a better fix.
-			defines[i].maxSize = C.sb4(maxSize * 2)
-			defines[i].pbuf = C.malloc(C.size_t(defines[i].maxSize))
+			defines[i].maxSize = sb4(maxSize * 2)
+			defines[i].pbuf = oci.Malloc(uintptr(defines[i].maxSize))
 
-		case C.SQLT_BIN:
-			defines[i].dataType = C.SQLT_BIN
-			defines[i].maxSize = C.sb4(maxSize)
-			defines[i].pbuf = C.malloc(C.size_t(defines[i].maxSize))
+		case oci.SQLT_BIN:
+			defines[i].dataType = oci.SQLT_BIN
+			defines[i].maxSize = sb4(maxSize)
+			defines[i].pbuf = oci.Malloc(uintptr(defines[i].maxSize))
 
-		case C.SQLT_NUM:
-			var precision C.sb2 // the precision
-			_, err = stmt.conn.ociAttrGet(param, unsafe.Pointer(&precision), C.OCI_ATTR_PRECISION)
+		case oci.SQLT_NUM:
+			var precision sb2 // the precision
+			_, err = stmt.conn.ociAttrGet(param, unsafe.Pointer(&precision), oci.OCI_ATTR_PRECISION)
 			if err != nil {
 				freeDefines(defines)
 				return nil, err
 			}
 
-			var scale C.sb1 // the scale (number of digits to the right of the decimal point)
-			_, err = stmt.conn.ociAttrGet(param, unsafe.Pointer(&scale), C.OCI_ATTR_SCALE)
+			var scale sb1 // the scale (number of digits to the right of the decimal point)
+			_, err = stmt.conn.ociAttrGet(param, unsafe.Pointer(&scale), oci.OCI_ATTR_SCALE)
 			if err != nil {
 				freeDefines(defines)
 				return nil, err
@@ -572,95 +571,95 @@ func (stmt *Stmt) makeDefines() ([]defineStruct, error) {
 			// note that select sum and count both return as precision == 0 && scale == 0 so use float64 (SQLT_BDOUBLE) to handle both
 
 			if (precision == 0 && scale == 0) || scale > 0 || scale == -127 {
-				defines[i].dataType = C.SQLT_BDOUBLE
+				defines[i].dataType = oci.SQLT_BDOUBLE
 				defines[i].maxSize = 8
-				defines[i].pbuf = C.malloc(C.size_t(defines[i].maxSize))
+				defines[i].pbuf = oci.Malloc(uintptr(defines[i].maxSize))
 			} else {
-				defines[i].dataType = C.SQLT_INT
+				defines[i].dataType = oci.SQLT_INT
 				defines[i].maxSize = 8
-				defines[i].pbuf = C.malloc(C.size_t(defines[i].maxSize))
+				defines[i].pbuf = oci.Malloc(uintptr(defines[i].maxSize))
 			}
 
-		case C.SQLT_INT:
-			defines[i].dataType = C.SQLT_INT
+		case oci.SQLT_INT:
+			defines[i].dataType = oci.SQLT_INT
 			defines[i].maxSize = 8
-			defines[i].pbuf = C.malloc(C.size_t(defines[i].maxSize))
+			defines[i].pbuf = oci.Malloc(uintptr(defines[i].maxSize))
 
-		case C.SQLT_BDOUBLE, C.SQLT_IBDOUBLE, C.SQLT_BFLOAT, C.SQLT_IBFLOAT:
-			defines[i].dataType = C.SQLT_BDOUBLE
+		case oci.SQLT_BDOUBLE, oci.SQLT_IBDOUBLE, oci.SQLT_BFLOAT, oci.SQLT_IBFLOAT:
+			defines[i].dataType = oci.SQLT_BDOUBLE
 			defines[i].maxSize = 8
-			defines[i].pbuf = C.malloc(C.size_t(defines[i].maxSize))
+			defines[i].pbuf = oci.Malloc(uintptr(defines[i].maxSize))
 
-		case C.SQLT_LNG:
-			defines[i].dataType = C.SQLT_LNG
+		case oci.SQLT_LNG:
+			defines[i].dataType = oci.SQLT_LNG
 			defines[i].maxSize = 4000
-			defines[i].pbuf = C.malloc(C.size_t(defines[i].maxSize))
+			defines[i].pbuf = oci.Malloc(uintptr(defines[i].maxSize))
 
-		case C.SQLT_CLOB, C.SQLT_BLOB:
+		case oci.SQLT_CLOB, oci.SQLT_BLOB:
 			defines[i].dataType = dataType
-			defines[i].maxSize = C.sb4(sizeOfNilPointer)
+			defines[i].maxSize = sb4(sizeOfNilPointer)
 			var lobP *unsafe.Pointer
-			lobP, _, err = stmt.conn.ociDescriptorAlloc(C.OCI_DTYPE_LOB, 0)
+			lobP, _, err = stmt.conn.ociDescriptorAlloc(oci.OCI_DTYPE_LOB, 0)
 			if err != nil {
 				freeDefines(defines)
 				return nil, err
 			}
 			defines[i].pbuf = unsafe.Pointer(lobP)
 
-		case C.SQLT_TIMESTAMP, C.SQLT_DAT:
-			defines[i].dataType = C.SQLT_TIMESTAMP
-			defines[i].maxSize = C.sb4(sizeOfNilPointer)
+		case oci.SQLT_TIMESTAMP, oci.SQLT_DAT:
+			defines[i].dataType = oci.SQLT_TIMESTAMP
+			defines[i].maxSize = sb4(sizeOfNilPointer)
 			var timestampP *unsafe.Pointer
-			timestampP, _, err = stmt.conn.ociDescriptorAlloc(C.OCI_DTYPE_TIMESTAMP, 0)
+			timestampP, _, err = stmt.conn.ociDescriptorAlloc(oci.OCI_DTYPE_TIMESTAMP, 0)
 			if err != nil {
 				freeDefines(defines)
 				return nil, err
 			}
 			defines[i].pbuf = unsafe.Pointer(timestampP)
 
-		case C.SQLT_TIMESTAMP_TZ, C.SQLT_TIMESTAMP_LTZ:
-			defines[i].dataType = C.SQLT_TIMESTAMP_TZ
-			defines[i].maxSize = C.sb4(sizeOfNilPointer)
+		case oci.SQLT_TIMESTAMP_TZ, oci.SQLT_TIMESTAMP_LTZ:
+			defines[i].dataType = oci.SQLT_TIMESTAMP_TZ
+			defines[i].maxSize = sb4(sizeOfNilPointer)
 			var timestampP *unsafe.Pointer
-			timestampP, _, err = stmt.conn.ociDescriptorAlloc(C.OCI_DTYPE_TIMESTAMP_TZ, 0)
+			timestampP, _, err = stmt.conn.ociDescriptorAlloc(oci.OCI_DTYPE_TIMESTAMP_TZ, 0)
 			if err != nil {
 				freeDefines(defines)
 				return nil, err
 			}
 			defines[i].pbuf = unsafe.Pointer(timestampP)
 
-		case C.SQLT_INTERVAL_DS:
-			defines[i].dataType = C.SQLT_INTERVAL_DS
-			defines[i].maxSize = C.sb4(sizeOfNilPointer)
+		case oci.SQLT_INTERVAL_DS:
+			defines[i].dataType = oci.SQLT_INTERVAL_DS
+			defines[i].maxSize = sb4(sizeOfNilPointer)
 			var intervalP *unsafe.Pointer
-			intervalP, _, err = stmt.conn.ociDescriptorAlloc(C.OCI_DTYPE_INTERVAL_DS, 0)
+			intervalP, _, err = stmt.conn.ociDescriptorAlloc(oci.OCI_DTYPE_INTERVAL_DS, 0)
 			if err != nil {
 				freeDefines(defines)
 				return nil, err
 			}
 			defines[i].pbuf = unsafe.Pointer(intervalP)
 
-		case C.SQLT_INTERVAL_YM:
-			defines[i].dataType = C.SQLT_INTERVAL_YM
-			defines[i].maxSize = C.sb4(sizeOfNilPointer)
+		case oci.SQLT_INTERVAL_YM:
+			defines[i].dataType = oci.SQLT_INTERVAL_YM
+			defines[i].maxSize = sb4(sizeOfNilPointer)
 			var intervalP *unsafe.Pointer
-			intervalP, _, err = stmt.conn.ociDescriptorAlloc(C.OCI_DTYPE_INTERVAL_YM, 0)
+			intervalP, _, err = stmt.conn.ociDescriptorAlloc(oci.OCI_DTYPE_INTERVAL_YM, 0)
 			if err != nil {
 				freeDefines(defines)
 				return nil, err
 			}
 			defines[i].pbuf = unsafe.Pointer(intervalP)
 
-		case C.SQLT_RDD: // rowid
-			defines[i].dataType = C.SQLT_AFC
+		case oci.SQLT_RDD: // rowid
+			defines[i].dataType = oci.SQLT_AFC
 			defines[i].maxSize = 40
-			defines[i].pbuf = C.malloc(C.size_t(defines[i].maxSize))
+			defines[i].pbuf = oci.Malloc(uintptr(defines[i].maxSize))
 
-		case C.SQLT_RSET: // ref cursor
+		case oci.SQLT_RSET: // ref cursor
 			defines[i].dataType = dataType
-			defines[i].maxSize = C.sb4(sizeOfNilPointer)
+			defines[i].maxSize = sb4(sizeOfNilPointer)
 			var stmtP *unsafe.Pointer
-			stmtP, _, err = stmt.conn.ociHandleAlloc(C.OCI_HTYPE_STMT, 0)
+			stmtP, _, err = stmt.conn.ociHandleAlloc(oci.OCI_HTYPE_STMT, 0)
 			if err != nil {
 				freeDefines(defines)
 				return nil, err
@@ -668,25 +667,25 @@ func (stmt *Stmt) makeDefines() ([]defineStruct, error) {
 			defines[i].pbuf = unsafe.Pointer(stmtP)
 
 		default:
-			defines[i].dataType = C.SQLT_AFC
-			defines[i].maxSize = C.sb4(maxSize)
-			defines[i].pbuf = C.malloc(C.size_t(defines[i].maxSize))
+			defines[i].dataType = oci.SQLT_AFC
+			defines[i].maxSize = sb4(maxSize)
+			defines[i].pbuf = oci.Malloc(uintptr(defines[i].maxSize))
 		}
 
-		result := C.OCIDefineByPos(
+		result := oci.OCIDefineByPos(
 			stmt.stmt,                            // statement handle
 			&defines[i].defineHandle,             // pointer to a pointer to a define handle. If NULL, this call implicitly allocates the define handle.
 			stmt.conn.errHandle,                  // error handle
-			C.ub4(i+1),                           // position of this value in the select list. Positions are 1-based and are numbered from left to right.
+			ub4(i+1),                             // position of this value in the select list. Positions are 1-based and are numbered from left to right.
 			defines[i].pbuf,                      // pointer to a buffer
 			defines[i].maxSize,                   // size of each valuep buffer in bytes
 			defines[i].dataType,                  // datatype
 			unsafe.Pointer(defines[i].indicator), // pointer to an indicator variable or array
 			defines[i].length,                    // pointer to array of length of data fetched
 			nil,                                  // pointer to array of column-level return codes
-			C.OCI_DEFAULT,                        // mode - OCI_DEFAULT - This is the default mode.
+			oci.OCI_DEFAULT,                      // mode - OCI_DEFAULT - This is the default mode.
 		)
-		if result != C.OCI_SUCCESS {
+		if result != oci.OCI_SUCCESS {
 			freeDefines(defines)
 			return nil, stmt.conn.getError(result)
 		}
@@ -697,22 +696,22 @@ func (stmt *Stmt) makeDefines() ([]defineStruct, error) {
 
 // getRowid returns the rowid
 func (stmt *Stmt) getRowid() (string, error) {
-	rowidP, _, err := stmt.conn.ociDescriptorAlloc(C.OCI_DTYPE_ROWID, 0)
+	rowidP, _, err := stmt.conn.ociDescriptorAlloc(oci.OCI_DTYPE_ROWID, 0)
 	if err != nil {
 		return "", err
 	}
-	defer C.OCIDescriptorFree(*rowidP, C.OCI_DTYPE_ROWID)
+	defer oci.OCIDescriptorFree(*rowidP, oci.OCI_DTYPE_ROWID)
 
 	// OCI_ATTR_ROWID returns the ROWID descriptor allocated with OCIDescriptorAlloc()
-	_, err = stmt.ociAttrGet(*rowidP, C.OCI_ATTR_ROWID)
+	_, err = stmt.ociAttrGet(*rowidP, oci.OCI_ATTR_ROWID)
 	if err != nil {
 		return "", err
 	}
 
 	rowid := cStringN("", 18)
-	defer C.free(unsafe.Pointer(rowid))
-	rowidLength := C.ub2(18)
-	result := C.OCIRowidToChar((*C.OCIRowid)(*rowidP), rowid, &rowidLength, stmt.conn.errHandle)
+	defer oci.Free(unsafe.Pointer(rowid))
+	rowidLength := ub2(18)
+	result := oci.OCIRowidToChar((*oci.OCIRowid)(*rowidP), rowid, &rowidLength, stmt.conn.errHandle)
 	err = stmt.conn.getError(result)
 	if err != nil {
 		return "", err
@@ -723,8 +722,8 @@ func (stmt *Stmt) getRowid() (string, error) {
 
 // rowsAffected returns the number of rows affected
 func (stmt *Stmt) rowsAffected() (int64, error) {
-	var rowCount C.ub4 // Number of rows processed so far after SELECT statements. For INSERT, UPDATE, and DELETE statements, it is the number of rows processed by the most recent statement. The default value is 1.
-	_, err := stmt.ociAttrGet(unsafe.Pointer(&rowCount), C.OCI_ATTR_ROW_COUNT)
+	var rowCount ub4 // Number of rows processed so far after SELECT statements. For INSERT, UPDATE, and DELETE statements, it is the number of rows processed by the most recent statement. The default value is 1.
+	_, err := stmt.ociAttrGet(unsafe.Pointer(&rowCount), oci.OCI_ATTR_ROW_COUNT)
 	if err != nil {
 		return -1, err
 	}
@@ -756,9 +755,9 @@ func (stmt *Stmt) ExecContext(ctx context.Context, namedValues []driver.NamedVal
 func (stmt *Stmt) exec(binds []bindStruct) (driver.Result, error) {
 	defer freeBinds(binds)
 
-	mode := C.ub4(C.OCI_DEFAULT)
+	mode := ub4(oci.OCI_DEFAULT)
 	if stmt.conn.inTransaction == false {
-		mode = mode | C.OCI_COMMIT_ON_SUCCESS
+		mode = mode | oci.OCI_COMMIT_ON_SUCCESS
 	}
 
 	if stmt.ctx.Err() != nil {
@@ -804,23 +803,23 @@ func (stmt *Stmt) outputBoundParameters(binds []bindStruct) error {
 					if spaces < 0 {
 						return fmt.Errorf("spaces less than 0 for column %v", i)
 					}
-					*dest = C.GoStringN((*C.char)(bind.pbuf), C.int(*bind.length)) + strings.Repeat(" ", spaces)
+					*dest = oci.GoStringN((*byte)(bind.pbuf), int32(*bind.length)) + strings.Repeat(" ", spaces)
 				case *bind.indicator == 0: // Normal
-					if bind.dataType == C.SQLT_CLOB {
-						lobLocator := (**C.OCILobLocator)(bind.pbuf)
+					if bind.dataType == oci.SQLT_CLOB {
+						lobLocator := (**oci.OCILobLocator)(bind.pbuf)
 						var buffer []byte
-						buffer, err = stmt.conn.ociLobRead(*lobLocator, C.SQLCS_IMPLICIT)
+						buffer, err = stmt.conn.ociLobRead(*lobLocator, oci.SQLCS_IMPLICIT)
 						if err != nil {
 							return err
 						}
 						*dest = string(buffer)
 					} else {
-						*dest = C.GoStringN((*C.char)(bind.pbuf), C.int(*bind.length))
+						*dest = oci.GoStringN((*byte)(bind.pbuf), int32(*bind.length))
 					}
 				case *bind.indicator == -1: // The selected value is null
 					*dest = "" // best attempt at Go nil string
 				case *bind.indicator == -2: // Item is greater than the length of the output variable; the item has been truncated.
-					*dest = C.GoStringN((*C.char)(bind.pbuf), C.int(*bind.length))
+					*dest = oci.GoStringN((*byte)(bind.pbuf), int32(*bind.length))
 					// TODO: should this be an error?
 				default:
 					return fmt.Errorf("unknown column indicator %d for column %v", *bind.indicator, i)
@@ -832,16 +831,16 @@ func (stmt *Stmt) outputBoundParameters(binds []bindStruct) error {
 					if spaces < 0 {
 						return fmt.Errorf("spaces less than 0 for column %v", i)
 					}
-					dest.String = C.GoStringN((*C.char)(bind.pbuf), C.int(*bind.length)) + strings.Repeat(" ", spaces)
+					dest.String = oci.GoStringN((*byte)(bind.pbuf), int32(*bind.length)) + strings.Repeat(" ", spaces)
 					dest.Valid = true
 				case *bind.indicator == 0: // Normal
-					dest.String = C.GoStringN((*C.char)(bind.pbuf), C.int(*bind.length))
+					dest.String = oci.GoStringN((*byte)(bind.pbuf), int32(*bind.length))
 					dest.Valid = true
 				case *bind.indicator == -1: // The selected value is null
 					dest.String = ""
 					dest.Valid = false
 				case *bind.indicator == -2: // Item is greater than the length of the output variable; the item has been truncated.
-					dest.String = C.GoStringN((*C.char)(bind.pbuf), C.int(*bind.length))
+					dest.String = oci.GoStringN((*byte)(bind.pbuf), int32(*bind.length))
 					dest.Valid = true
 					// TODO: should this be an error?
 				default:
@@ -900,7 +899,7 @@ func (stmt *Stmt) outputBoundParameters(binds []bindStruct) error {
 					*dest = time.Time{}
 					continue
 				}
-				aTime, err := stmt.conn.ociDateTimeToTime(*(**C.OCIDateTime)(bind.pbuf), true)
+				aTime, err := stmt.conn.ociDateTimeToTime(*(**oci.OCIDateTime)(bind.pbuf), true)
 				if err != nil {
 					return fmt.Errorf("ociDateTimeToTime for column %v - error: %v", i, err)
 				}
@@ -925,21 +924,21 @@ func (stmt *Stmt) outputBoundParameters(binds []bindStruct) error {
 					if int(*bind.indicator)-int(*bind.length) < 0 {
 						return fmt.Errorf("spaces less than 0 for column %v", i)
 					}
-					*dest = C.GoBytes(bind.pbuf, C.int(*bind.indicator))
+					*dest = oci.GoBytes(bind.pbuf, int32(*bind.indicator))
 				case *bind.indicator == 0: // Normal
-					if bind.dataType == C.SQLT_BLOB {
-						lobLocator := (**C.OCILobLocator)(bind.pbuf)
-						*dest, err = stmt.conn.ociLobRead(*lobLocator, C.SQLCS_IMPLICIT)
+					if bind.dataType == oci.SQLT_BLOB {
+						lobLocator := (**oci.OCILobLocator)(bind.pbuf)
+						*dest, err = stmt.conn.ociLobRead(*lobLocator, oci.SQLCS_IMPLICIT)
 						if err != nil {
 							return err
 						}
 					} else {
-						*dest = C.GoBytes(bind.pbuf, C.int(*bind.length))
+						*dest = oci.GoBytes(bind.pbuf, int32(*bind.length))
 					}
 				case *bind.indicator == -1: // The selected value is null
 					*dest = nil
 				case *bind.indicator == -2: // Item is greater than the length of the output variable; the item has been truncated.
-					*dest = C.GoBytes(bind.pbuf, C.int(*bind.length))
+					*dest = oci.GoBytes(bind.pbuf, int32(*bind.length))
 					// TODO: should this be an error?
 				default:
 					return fmt.Errorf("unknown column indicator %d for column %v", *bind.indicator, i)
@@ -954,13 +953,13 @@ func (stmt *Stmt) outputBoundParameters(binds []bindStruct) error {
 
 // ociParamGet calls OCIParamGet then returns OCIParam and error.
 // OCIDescriptorFree must be called on returned OCIParam.
-func (stmt *Stmt) ociParamGet(position C.ub4) (*C.OCIParam, error) {
-	var paramTemp *C.OCIParam
+func (stmt *Stmt) ociParamGet(position ub4) (*oci.OCIParam, error) {
+	var paramTemp *oci.OCIParam
 	param := &paramTemp
 
-	result := C.OCIParamGet(
+	result := oci.OCIParamGet(
 		unsafe.Pointer(stmt.stmt),                // A statement handle or describe handle
-		C.OCI_HTYPE_STMT,                         // Handle type: OCI_HTYPE_STMT, for a statement handle
+		oci.OCI_HTYPE_STMT,                       // Handle type: OCI_HTYPE_STMT, for a statement handle
 		stmt.conn.errHandle,                      // An error handle
 		(*unsafe.Pointer)(unsafe.Pointer(param)), // A descriptor of the parameter at the position
 		position,                                 // Position number in the statement handle or describe handle. A parameter descriptor will be returned for this position.
@@ -976,12 +975,12 @@ func (stmt *Stmt) ociParamGet(position C.ub4) (*C.OCIParam, error) {
 
 // ociAttrGet calls OCIAttrGet with OCIStmt then returns attribute size and error.
 // The attribute value is stored into passed value.
-func (stmt *Stmt) ociAttrGet(value unsafe.Pointer, attributeType C.ub4) (C.ub4, error) {
-	var size C.ub4
+func (stmt *Stmt) ociAttrGet(value unsafe.Pointer, attributeType ub4) (ub4, error) {
+	var size ub4
 
-	result := C.OCIAttrGet(
+	result := oci.OCIAttrGet(
 		unsafe.Pointer(stmt.stmt), // Pointer to a handle type
-		C.OCI_HTYPE_STMT,          // The handle type: OCI_HTYPE_STMT, for a statement handle
+		oci.OCI_HTYPE_STMT,        // The handle type: OCI_HTYPE_STMT, for a statement handle
 		value,                     // Pointer to the storage for an attribute value
 		&size,                     // The size of the attribute value
 		attributeType,             // The attribute type: https://docs.oracle.com/cd/B19306_01/appdev.102/b14250/ociaahan.htm
@@ -993,12 +992,12 @@ func (stmt *Stmt) ociAttrGet(value unsafe.Pointer, attributeType C.ub4) (C.ub4, 
 
 // ociBindByName calls OCIBindByName, then returns bind handle and error.
 func (stmt *Stmt) ociBindByName(name []byte, bind *bindStruct) error {
-	result := C.OCIBindByName(
+	result := oci.OCIBindByName(
 		stmt.stmt,                      // The statement handle
 		&bind.bindHandle,               // The bind handle that is implicitly allocated by this call. The handle is freed implicitly when the statement handle is deallocated.
 		stmt.conn.errHandle,            // An error handle
-		(*C.OraText)(&name[0]),         // The placeholder, specified by its name, that maps to a variable in the statement associated with the statement handle.
-		C.sb4(len(name)),               // The length of the name specified in placeholder, in number of bytes regardless of the encoding.
+		(*oci.OraText)(&name[0]),       // The placeholder, specified by its name, that maps to a variable in the statement associated with the statement handle.
+		sb4(len(name)),                 // The length of the name specified in placeholder, in number of bytes regardless of the encoding.
 		bind.pbuf,                      // The pointer to a data value or an array of data values of type specified in the dty parameter
 		bind.maxSize,                   // The maximum size possible in bytes of any data value for this bind variable
 		bind.dataType,                  // The data type of the values being bound
@@ -1007,15 +1006,15 @@ func (stmt *Stmt) ociBindByName(name []byte, bind *bindStruct) error {
 		nil,                            // Pointer to the array of column-level return codes
 		0,                              // A maximum array length parameter
 		nil,                            // Current array length parameter
-		C.OCI_DEFAULT,                  // The mode. Recommended to set to OCI_DEFAULT, which makes the bind variable have the same encoding as its statement.
+		oci.OCI_DEFAULT,                // The mode. Recommended to set to OCI_DEFAULT, which makes the bind variable have the same encoding as its statement.
 	)
 
 	return stmt.conn.getError(result)
 }
 
 // ociBindByPos calls OCIBindByPos, then returns bind handle and error.
-func (stmt *Stmt) ociBindByPos(position C.ub4, bind *bindStruct) error {
-	result := C.OCIBindByPos(
+func (stmt *Stmt) ociBindByPos(position ub4, bind *bindStruct) error {
+	result := oci.OCIBindByPos(
 		stmt.stmt,                      // The statement handle
 		&bind.bindHandle,               // The bind handle that is implicitly allocated by this call. The handle is freed implicitly when the statement handle is deallocated.
 		stmt.conn.errHandle,            // An error handle
@@ -1028,15 +1027,15 @@ func (stmt *Stmt) ociBindByPos(position C.ub4, bind *bindStruct) error {
 		nil,                            // Pointer to the array of column-level return codes
 		0,                              // A maximum array length parameter
 		nil,                            // Current array length parameter
-		C.OCI_DEFAULT,                  // The mode. Recommended to set to OCI_DEFAULT, which makes the bind variable have the same encoding as its statement.
+		oci.OCI_DEFAULT,                // The mode. Recommended to set to OCI_DEFAULT, which makes the bind variable have the same encoding as its statement.
 	)
 
 	return stmt.conn.getError(result)
 }
 
 // ociStmtExecute calls OCIStmtExecute
-func (stmt *Stmt) ociStmtExecute(iters C.ub4, mode C.ub4) error {
-	result := C.OCIStmtExecute(
+func (stmt *Stmt) ociStmtExecute(iters ub4, mode ub4) error {
+	result := oci.OCIStmtExecute(
 		stmt.conn.svc,       // Service context handle
 		stmt.stmt,           // A statement handle
 		stmt.conn.errHandle, // An error handle
@@ -1047,9 +1046,9 @@ func (stmt *Stmt) ociStmtExecute(iters C.ub4, mode C.ub4) error {
 		mode,                // The mode: https://docs.oracle.com/cd/E11882_01/appdev.112/e10646/oci17msc001.htm#LNOCI17163
 	)
 
-	if stmt.cacheKey != "" && result != C.OCI_SUCCESS && result != C.OCI_SUCCESS_WITH_INFO {
+	if stmt.cacheKey != "" && result != oci.OCI_SUCCESS && result != oci.OCI_SUCCESS_WITH_INFO {
 		// drop statement from cache for all errors when caching is enabled
-		stmt.releaseMode = C.OCI_STRLS_CACHE_DELETE
+		stmt.releaseMode = oci.OCI_STRLS_CACHE_DELETE
 	}
 
 	return stmt.conn.getError(result)

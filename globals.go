@@ -1,13 +1,5 @@
 package oci8
 
-/*
-#cgo !noPkgConfig pkg-config: oci8
-#include "oci8.go.h"
-*/
-import "C"
-
-// noPkgConfig is a Go tag for disabling using pkg-config and using environmental settings like CGO_CFLAGS and CGO_LDFLAGS instead
-
 import (
 	"context"
 	"database/sql"
@@ -17,8 +9,11 @@ import (
 	"reflect"
 	"regexp"
 	"strconv"
+	"sync"
 	"time"
 	"unsafe"
+
+	"github.com/mattn/go-oci8/internal/oci"
 )
 
 const (
@@ -32,13 +27,13 @@ type (
 		Connect              string
 		Username             string
 		Password             string
-		prefetchRows         C.ub4
-		prefetchMemory       C.ub4
+		prefetchRows         ub4
+		prefetchMemory       ub4
 		timeLocation         *time.Location
-		transactionMode      C.ub4
+		transactionMode      ub4
 		enableQMPlaceholders bool
-		operationMode        C.ub4
-		stmtCacheSize        C.ub4
+		operationMode        ub4
+		stmtCacheSize        ub4
 	}
 
 	// DriverStruct is Oracle driver struct
@@ -58,17 +53,17 @@ type (
 
 	// Conn is Oracle connection
 	Conn struct {
-		svc                  *C.OCISvcCtx
-		srv                  *C.OCIServer
-		env                  *C.OCIEnv
-		errHandle            *C.OCIError
-		usrSession           *C.OCISession
-		txHandle             *C.OCITrans
-		prefetchRows         C.ub4
-		prefetchMemory       C.ub4
-		transactionMode      C.ub4
-		operationMode        C.ub4
-		stmtCacheSize        C.ub4
+		svc                  *oci.OCISvcCtx
+		srv                  *oci.OCIServer
+		env                  *oci.OCIEnv
+		errHandle            *oci.OCIError
+		usrSession           *oci.OCISession
+		txHandle             *oci.OCITrans
+		prefetchRows         ub4
+		prefetchMemory       ub4
+		transactionMode      ub4
+		operationMode        ub4
+		stmtCacheSize        ub4
 		inTransaction        bool
 		enableQMPlaceholders bool
 		closed               bool
@@ -84,11 +79,11 @@ type (
 	// Stmt is Oracle statement
 	Stmt struct {
 		conn        *Conn
-		stmt        *C.OCIStmt
+		stmt        *oci.OCIStmt
 		closed      bool
 		ctx         context.Context
 		cacheKey    string // if statement caching is enabled, this is the key for this statement into the cache
-		releaseMode C.ub4
+		releaseMode ub4
 	}
 
 	// Rows is Oracle rows
@@ -109,22 +104,22 @@ type (
 
 	defineStruct struct {
 		name         string
-		dataType     C.ub2
+		dataType     ub2
 		pbuf         unsafe.Pointer
-		maxSize      C.sb4
-		length       *C.ub2
-		indicator    *C.sb2
-		defineHandle *C.OCIDefine
+		maxSize      sb4
+		length       *ub2
+		indicator    *sb2
+		defineHandle *oci.OCIDefine
 		subDefines   []defineStruct
 	}
 
 	bindStruct struct {
-		dataType   C.ub2
+		dataType   ub2
 		pbuf       unsafe.Pointer
-		maxSize    C.sb4
-		length     *C.ub2
-		indicator  *C.sb2
-		bindHandle *C.OCIBind
+		maxSize    sb4
+		length     *ub2
+		indicator  *sb2
+		bindHandle *oci.OCIBind
 		out        sql.Out
 	}
 )
@@ -147,7 +142,7 @@ var (
 	ErrNoRowid = errors.New("result has no rowid")
 
 	phre           = regexp.MustCompile(`\?`)
-	defaultCharset = C.ub2(0)
+	defaultCharset = ub2(0)
 
 	typeNil       = reflect.TypeOf(nil)
 	typeString    = reflect.TypeOf("a")
@@ -162,23 +157,35 @@ var (
 	}
 
 	timeLocations []*time.Location
+
+	ociInitOnce sync.Once
+	ociInitErr  error
 )
+
+// initOCI loads the OCI library (purego backend) and looks up the AL32UTF8
+// charset id. It runs once, on the first connection.
+func initOCI() error {
+	ociInitOnce.Do(func() {
+		if ociInitErr = oci.Load(); ociInitErr != nil {
+			return
+		}
+
+		// set defaultCharset to AL32UTF8
+		var envP *oci.OCIEnv
+		if oci.OCIEnvCreate(&envP, oci.OCI_DEFAULT, nil, nil, nil, nil, 0, nil) != oci.OCI_SUCCESS {
+			ociInitErr = errors.New("OCIEnvCreate error")
+			return
+		}
+		nlsLang := cString("AL32UTF8")
+		defaultCharset = oci.OCINlsCharSetNameToId(unsafe.Pointer(envP), (*oci.OraText)(nlsLang))
+		oci.Free(unsafe.Pointer(nlsLang))
+		oci.OCIHandleFree(unsafe.Pointer(envP), oci.OCI_HTYPE_ENV)
+	})
+	return ociInitErr
+}
 
 func init() {
 	sql.Register("oci8", Driver)
-
-	// set defaultCharset to AL32UTF8
-	var envP *C.OCIEnv
-	envPP := &envP
-	var result C.sword
-	result = C.OCIEnvCreate(envPP, C.OCI_DEFAULT, nil, nil, nil, nil, 0, nil)
-	if result != C.OCI_SUCCESS {
-		panic("OCIEnvCreate error")
-	}
-	nlsLang := cString("AL32UTF8")
-	defaultCharset = C.OCINlsCharSetNameToId(unsafe.Pointer(*envPP), (*C.oratext)(nlsLang))
-	C.free(unsafe.Pointer(nlsLang))
-	C.OCIHandleFree(unsafe.Pointer(*envPP), C.OCI_HTYPE_ENV)
 
 	// build timeLocations: GMT -12 to 14
 	timeLocationNames := []string{"Etc/GMT+12", "Pacific/Pago_Pago", // -12 to -11
@@ -223,3 +230,16 @@ https://github.com/alexeyvo/oracle_oci_examples
 Oracle datatypes:
 https://ss64.com/ora/syntax-datatypes.html
 */
+
+// C scalar types used with OCI.
+type (
+	ub1    = oci.Ub1
+	sb1    = oci.Sb1
+	ub2    = oci.Ub2
+	sb2    = oci.Sb2
+	ub4    = oci.Ub4
+	sb4    = oci.Sb4
+	sb8    = oci.Sb8
+	oraub8 = oci.Oraub8
+	sword  = oci.Sword
+)

@@ -3426,19 +3426,31 @@ func TestSelectDualStringConcurrentBindLength(t *testing.T) {
 		"здравейсвят кодировка", "一二三 提取的列值被截断",
 	}
 
+	// two dedicated sessions, reused for every cycle so the test does not
+	// open and close many connections
+	ctx, cancel := context.WithTimeout(context.Background(), TestContextTimeout)
+	defer cancel()
+	var conns [2]*sql.Conn
+	for i := range conns {
+		conn, err := TestDB.Conn(ctx)
+		if err != nil {
+			t.Fatal("conn error:", err)
+		}
+		defer conn.Close()
+		conns[i] = conn
+	}
+
 	for cycle := 0; cycle < 20; cycle++ {
 		// a statement text not seen before, so the server builds new child cursors
 		query := "select /* concurrent bind length " + TestTimeString + " " + strconv.Itoa(cycle) + " */ :1 from dual"
 		var wg sync.WaitGroup
 		start := make(chan struct{})
-		for session := 0; session < 2; session++ {
+		for _, conn := range conns {
 			wg.Add(1)
-			go func() {
+			go func(conn *sql.Conn) {
 				defer wg.Done()
 				<-start
-				ctx, cancel := context.WithTimeout(context.Background(), TestContextTimeout)
-				defer cancel()
-				stmt, err := TestDB.PrepareContext(ctx, query)
+				stmt, err := conn.PrepareContext(ctx, query)
 				if err != nil {
 					t.Errorf("prepare error: %v", err)
 					return
@@ -3455,7 +3467,7 @@ func TestSelectDualStringConcurrentBindLength(t *testing.T) {
 						t.Errorf("cycle %d: sent %d bytes, received %d bytes", cycle, len(value), len(result))
 					}
 				}
-			}()
+			}(conn)
 		}
 		close(start)
 		wg.Wait()

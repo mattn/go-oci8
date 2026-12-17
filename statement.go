@@ -273,9 +273,20 @@ func (stmt *Stmt) bindValues(values []driver.Value, namedValues []driver.NamedVa
 						return nil, err
 					}
 				} else {
+					// Bind with a fixed buffer size instead of len(value). Oracle
+					// picks a child cursor by bind length bucket (32, 128, 2000,
+					// 4000, ...). When sessions concurrently re-execute the same
+					// statement with growing lengths, the server can describe a
+					// select-list item that comes from the bind (select :1, upper(:1))
+					// using the smaller bucket and truncate the value to 32 or 128
+					// bytes. A constant size keeps every execution in one bucket.
+					size := 4000
+					if len(value) > size {
+						size = 32767
+					}
 					sbind.dataType = C.SQLT_AFC
-					sbind.pbuf = unsafe.Pointer(C.CString(value))
-					sbind.maxSize = C.sb4(len(value))
+					sbind.pbuf = unsafe.Pointer(cStringN(value, size+1))
+					sbind.maxSize = C.sb4(size)
 					*sbind.length = C.ub2(len(value))
 				}
 

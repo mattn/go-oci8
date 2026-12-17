@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"flag"
 	"fmt"
+	"log"
 	"os"
 	"reflect"
 	"strconv"
@@ -139,6 +140,10 @@ func setupForTesting() int {
 		fmt.Println("parse context timeout error:", err)
 		return 4
 	}
+
+	// set once here: tests running in parallel open connections, which read
+	// Driver.Logger, so it must not be written from the tests themselves
+	Driver.Logger = log.New(os.Stderr, "oci8 ", log.Ldate|log.Ltime|log.LUTC|log.Lshortfile)
 
 	if !TestDisableDatabase {
 		TestDB = testGetDB("")

@@ -1,8 +1,5 @@
 package oci8
 
-// #include "oci8.go.h"
-import "C"
-
 import (
 	"database/sql/driver"
 	"fmt"
@@ -10,6 +7,8 @@ import (
 	"reflect"
 	"time"
 	"unsafe"
+
+	"github.com/mattn/go-oci8/internal/oci"
 )
 
 // Close closes rows
@@ -45,17 +44,17 @@ func (rows *Rows) Next(dest []driver.Value) error {
 	}
 
 	done := rows.stmt.conn.ociBreakOnDone(rows.stmt.ctx)
-	result := C.OCIStmtFetch2(
+	result := oci.OCIStmtFetch2(
 		rows.stmt.stmt,
 		rows.stmt.conn.errHandle,
 		1,
-		C.OCI_FETCH_NEXT,
+		oci.OCI_FETCH_NEXT,
 		0,
-		C.OCI_DEFAULT)
+		oci.OCI_DEFAULT)
 	closeDone(done)
-	if result == C.OCI_NO_DATA {
+	if result == oci.OCI_NO_DATA {
 		return io.EOF
-	} else if result != C.OCI_SUCCESS && result != C.OCI_SUCCESS_WITH_INFO {
+	} else if result != oci.OCI_SUCCESS && result != oci.OCI_SUCCESS_WITH_INFO {
 		return rows.stmt.conn.getError(result)
 	}
 
@@ -70,7 +69,7 @@ func (rows *Rows) Next(dest []driver.Value) error {
 		switch rows.defines[i].dataType {
 
 		// SQLT_DAT
-		case C.SQLT_DAT: // for test, date are return as timestamp
+		case oci.SQLT_DAT: // for test, date are return as timestamp
 			buf := (*[1 << 30]byte)(rows.defines[i].pbuf)[0:*rows.defines[i].length]
 			// TODO: Handle BCE dates (http://docs.oracle.com/cd/B12037_01/appdev.101/b10779/oci03typ.htm#438305)
 			// TODO: Handle timezones (http://docs.oracle.com/cd/B12037_01/appdev.101/b10779/oci03typ.htm#443601)
@@ -85,72 +84,72 @@ func (rows *Rows) Next(dest []driver.Value) error {
 				rows.stmt.conn.timeLocation)
 
 		// SQLT_BLOB and SQLT_CLOB
-		case C.SQLT_BLOB, C.SQLT_CLOB:
-			lobLocator := (**C.OCILobLocator)(rows.defines[i].pbuf)
-			buffer, err := rows.stmt.conn.ociLobRead(*lobLocator, C.SQLCS_IMPLICIT)
+		case oci.SQLT_BLOB, oci.SQLT_CLOB:
+			lobLocator := (**oci.OCILobLocator)(rows.defines[i].pbuf)
+			buffer, err := rows.stmt.conn.ociLobRead(*lobLocator, oci.SQLCS_IMPLICIT)
 			if err != nil {
 				return err
 			}
 
 			// set dest to buffer
-			if rows.defines[i].dataType == C.SQLT_BLOB {
+			if rows.defines[i].dataType == oci.SQLT_BLOB {
 				dest[i] = buffer
 			} else {
 				dest[i] = string(buffer)
 			}
 
 		// SQLT_CHR, SQLT_STR, SQLT_AFC, SQLT_AVC, and SQLT_LNG
-		case C.SQLT_CHR, C.SQLT_STR, C.SQLT_AFC, C.SQLT_AVC, C.SQLT_LNG:
-			dest[i] = C.GoStringN((*C.char)(rows.defines[i].pbuf), C.int(*rows.defines[i].length))
+		case oci.SQLT_CHR, oci.SQLT_STR, oci.SQLT_AFC, oci.SQLT_AVC, oci.SQLT_LNG:
+			dest[i] = oci.GoStringN((*byte)(rows.defines[i].pbuf), int32(*rows.defines[i].length))
 
 		// SQLT_BIN
-		case C.SQLT_BIN: // RAW
+		case oci.SQLT_BIN: // RAW
 			buf := (*[1 << 30]byte)(rows.defines[i].pbuf)[0:*rows.defines[i].length]
 			dest[i] = buf
 
 		// SQLT_NUM
-		case C.SQLT_NUM: // NUMBER
+		case oci.SQLT_NUM: // NUMBER
 			buf := (*[21]byte)(rows.defines[i].pbuf)[0:*rows.defines[i].length]
 			dest[i] = buf
 
 		// SQLT_VNU
-		case C.SQLT_VNU: // VARNUM
+		case oci.SQLT_VNU: // VARNUM
 			buf := (*[22]byte)(rows.defines[i].pbuf)[0:*rows.defines[i].length]
 			dest[i] = buf
 
 		// SQLT_INT
-		case C.SQLT_INT: // INT
+		case oci.SQLT_INT: // INT
 			dest[i] = getInt64(rows.defines[i].pbuf)
 
 		// SQLT_BDOUBLE
-		case C.SQLT_BDOUBLE: // native double
+		case oci.SQLT_BDOUBLE: // native double
 			dest[i] = getFloat64(rows.defines[i].pbuf)
 
 		// SQLT_TIMESTAMP
-		case C.SQLT_TIMESTAMP:
-			aTime, err := rows.stmt.conn.ociDateTimeToTime(*(**C.OCIDateTime)(rows.defines[i].pbuf), false)
+		case oci.SQLT_TIMESTAMP:
+			aTime, err := rows.stmt.conn.ociDateTimeToTime(*(**oci.OCIDateTime)(rows.defines[i].pbuf), false)
 			if err != nil {
 				return fmt.Errorf("ociDateTimeToTime for column %v - error: %v", i, err)
 			}
 			dest[i] = *aTime
 
 		// SQLT_TIMESTAMP_TZ and SQLT_TIMESTAMP_LTZ
-		case C.SQLT_TIMESTAMP_TZ, C.SQLT_TIMESTAMP_LTZ:
-			aTime, err := rows.stmt.conn.ociDateTimeToTime(*(**C.OCIDateTime)(rows.defines[i].pbuf), true)
+		case oci.SQLT_TIMESTAMP_TZ, oci.SQLT_TIMESTAMP_LTZ:
+			aTime, err := rows.stmt.conn.ociDateTimeToTime(*(**oci.OCIDateTime)(rows.defines[i].pbuf), true)
 			if err != nil {
 				return fmt.Errorf("ociDateTimeToTime for column %v - error: %v", i, err)
 			}
 			dest[i] = *aTime
 
 		// SQLT_INTERVAL_DS
-		case C.SQLT_INTERVAL_DS:
-			var days C.sb4
-			var hours C.sb4
-			var minutes C.sb4
-			var seconds C.sb4
-			var fracSeconds C.sb4
-			interval := *(**C.OCIInterval)(rows.defines[i].pbuf)
-			result = C.OCIIntervalGetDaySecond(
+		case oci.SQLT_INTERVAL_DS:
+			var days sb4
+			var hours sb4
+			var minutes sb4
+			var seconds sb4
+			var fracSeconds sb4
+			interval := *(**oci.OCIInterval)(rows.defines[i].pbuf)
+			result = oci.OCIIntervalGetDaySecond(
 				unsafe.Pointer(rows.stmt.conn.env), // environment handle
 				rows.stmt.conn.errHandle,           // error handle
 				&days,                              // days
@@ -160,7 +159,7 @@ func (rows *Rows) Next(dest []driver.Value) error {
 				&fracSeconds,                       // fractional seconds
 				interval,                           // interval
 			)
-			if result != C.OCI_SUCCESS {
+			if result != oci.OCI_SUCCESS {
 				return rows.stmt.conn.getError(result)
 			}
 
@@ -168,26 +167,26 @@ func (rows *Rows) Next(dest []driver.Value) error {
 				(int64(minutes) * int64(time.Minute)) + (int64(seconds) * int64(time.Second)) + int64(fracSeconds)
 
 		// SQLT_INTERVAL_YM
-		case C.SQLT_INTERVAL_YM:
-			var years C.sb4
-			var months C.sb4
-			interval := *(**C.OCIInterval)(rows.defines[i].pbuf)
-			result = C.OCIIntervalGetYearMonth(
+		case oci.SQLT_INTERVAL_YM:
+			var years sb4
+			var months sb4
+			interval := *(**oci.OCIInterval)(rows.defines[i].pbuf)
+			result = oci.OCIIntervalGetYearMonth(
 				unsafe.Pointer(rows.stmt.conn.env), // environment handle
 				rows.stmt.conn.errHandle,           // error handle
 				&years,                             // year
 				&months,                            // month
 				interval,                           // interval
 			)
-			if result != C.OCI_SUCCESS {
+			if result != oci.OCI_SUCCESS {
 				return rows.stmt.conn.getError(result)
 			}
 			dest[i] = (int64(years) * 12) + int64(months)
 
 		// SQLT_RSET - ref cursor
-		case C.SQLT_RSET:
-			stmtP := (**C.OCIStmt)(rows.defines[i].pbuf)
-			subStmt := &Stmt{conn: rows.stmt.conn, stmt: *stmtP, ctx: rows.stmt.ctx, releaseMode: C.ub4(C.OCI_DEFAULT)}
+		case oci.SQLT_RSET:
+			stmtP := (**oci.OCIStmt)(rows.defines[i].pbuf)
+			subStmt := &Stmt{conn: rows.stmt.conn, stmt: *stmtP, ctx: rows.stmt.ctx, releaseMode: ub4(oci.OCI_DEFAULT)}
 			if rows.defines[i].subDefines == nil {
 				var err error
 				rows.defines[i].subDefines, err = subStmt.makeDefines()
@@ -218,71 +217,71 @@ func (rows *Rows) ColumnTypeDatabaseTypeName(i int) string {
 	}
 
 	switch rows.defines[i].dataType {
-	case C.SQLT_CHR:
+	case oci.SQLT_CHR:
 		return "SQLT_CHR"
-	case C.SQLT_NUM:
+	case oci.SQLT_NUM:
 		return "SQLT_NUM"
-	case C.SQLT_INT:
+	case oci.SQLT_INT:
 		return "SQLT_INT"
-	case C.SQLT_FLT:
+	case oci.SQLT_FLT:
 		return "SQLT_FLT"
-	case C.SQLT_STR:
+	case oci.SQLT_STR:
 		return "SQLT_STR"
-	case C.SQLT_VNU:
+	case oci.SQLT_VNU:
 		return "SQLT_VNU"
-	case C.SQLT_LNG:
+	case oci.SQLT_LNG:
 		return "SQLT_LNG"
-	case C.SQLT_VCS:
+	case oci.SQLT_VCS:
 		return "SQLT_VCS"
-	case C.SQLT_DAT:
+	case oci.SQLT_DAT:
 		return "SQLT_DAT"
-	case C.SQLT_VBI:
+	case oci.SQLT_VBI:
 		return "SQLT_VBI"
-	case C.SQLT_BFLOAT:
+	case oci.SQLT_BFLOAT:
 		return "SQLT_BFLOAT"
-	case C.SQLT_BDOUBLE:
+	case oci.SQLT_BDOUBLE:
 		return "SQLT_BDOUBLE"
-	case C.SQLT_BIN:
+	case oci.SQLT_BIN:
 		return "SQLT_BIN"
-	case C.SQLT_LBI:
+	case oci.SQLT_LBI:
 		return "SQLT_LBI"
-	case C.SQLT_UIN:
+	case oci.SQLT_UIN:
 		return "SQLT_UIN"
-	case C.SQLT_LVC:
+	case oci.SQLT_LVC:
 		return "SQLT_LVC"
-	case C.SQLT_LVB:
+	case oci.SQLT_LVB:
 		return "SQLT_LVB"
-	case C.SQLT_AFC:
+	case oci.SQLT_AFC:
 		return "SQLT_AFC"
-	case C.SQLT_AVC:
+	case oci.SQLT_AVC:
 		return "SQLT_AVC"
-	case C.SQLT_RDD:
+	case oci.SQLT_RDD:
 		return "SQLT_RDD"
-	case C.SQLT_NTY:
+	case oci.SQLT_NTY:
 		return "SQLT_NTY"
-	case C.SQLT_REF:
+	case oci.SQLT_REF:
 		return "SQLT_REF"
-	case C.SQLT_CLOB:
+	case oci.SQLT_CLOB:
 		return "SQLT_CLOB"
-	case C.SQLT_BLOB:
+	case oci.SQLT_BLOB:
 		return "SQLT_BLOB"
-	case C.SQLT_FILE:
+	case oci.SQLT_FILE:
 		return "SQLT_FILE"
-	case C.SQLT_VST:
+	case oci.SQLT_VST:
 		return "SQLT_VST"
-	case C.SQLT_ODT:
+	case oci.SQLT_ODT:
 		return "SQLT_ODT"
-	case C.SQLT_DATE:
+	case oci.SQLT_DATE:
 		return "SQLT_DATE"
-	case C.SQLT_TIMESTAMP:
+	case oci.SQLT_TIMESTAMP:
 		return "SQLT_TIMESTAMP"
-	case C.SQLT_TIMESTAMP_TZ:
+	case oci.SQLT_TIMESTAMP_TZ:
 		return "SQLT_TIMESTAMP_TZ"
-	case C.SQLT_INTERVAL_YM:
+	case oci.SQLT_INTERVAL_YM:
 		return "SQLT_INTERVAL_YM"
-	case C.SQLT_INTERVAL_DS:
+	case oci.SQLT_INTERVAL_DS:
 		return "SQLT_INTERVAL_DS"
-	case C.SQLT_TIMESTAMP_LTZ:
+	case oci.SQLT_TIMESTAMP_LTZ:
 		return "SQLT_TIMESTAMP_LTZ"
 	}
 	return ""
@@ -296,7 +295,7 @@ func (rows *Rows) ColumnTypeLength(i int) (int64, bool) {
 		return 0, false
 	}
 
-	if rows.defines[i].dataType == C.SQLT_AFC {
+	if rows.defines[i].dataType == oci.SQLT_AFC {
 		return int64(rows.defines[i].maxSize / 2), true
 	}
 	return int64(rows.defines[i].maxSize), true
@@ -309,17 +308,17 @@ func (rows *Rows) ColumnTypeScanType(i int) reflect.Type {
 	}
 
 	switch rows.defines[i].dataType {
-	case C.SQLT_AFC, C.SQLT_CHR, C.SQLT_VCS, C.SQLT_AVC, C.SQLT_CLOB, C.SQLT_RDD:
+	case oci.SQLT_AFC, oci.SQLT_CHR, oci.SQLT_VCS, oci.SQLT_AVC, oci.SQLT_CLOB, oci.SQLT_RDD:
 		return typeString
-	case C.SQLT_BIN, C.SQLT_BLOB:
+	case oci.SQLT_BIN, oci.SQLT_BLOB:
 		return typeSliceByte
-	case C.SQLT_INT:
+	case oci.SQLT_INT:
 		return typeInt64
-	case C.SQLT_BDOUBLE, C.SQLT_IBDOUBLE, C.SQLT_BFLOAT, C.SQLT_IBFLOAT, C.SQLT_NUM:
+	case oci.SQLT_BDOUBLE, oci.SQLT_IBDOUBLE, oci.SQLT_BFLOAT, oci.SQLT_IBFLOAT, oci.SQLT_NUM:
 		return typeFloat64
-	case C.SQLT_TIMESTAMP, C.SQLT_DAT, C.SQLT_TIMESTAMP_TZ, C.SQLT_TIMESTAMP_LTZ:
+	case oci.SQLT_TIMESTAMP, oci.SQLT_DAT, oci.SQLT_TIMESTAMP_TZ, oci.SQLT_TIMESTAMP_LTZ:
 		return typeTime
-	case C.SQLT_INTERVAL_DS, C.SQLT_INTERVAL_YM:
+	case oci.SQLT_INTERVAL_DS, oci.SQLT_INTERVAL_YM:
 		return typeInt64
 	}
 

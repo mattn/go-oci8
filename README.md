@@ -11,94 +11,37 @@ Golang Oracle database driver conforming to the Go database/sql interface
 
 ## Installation
 
-Install Oracle full client or Instant Client:
+Install Oracle Instant Client (Basic or Basic Light is enough; the SDK is not needed) or a full Oracle client:
 
-https://www.oracle.com/technetwork/database/database-technologies/instant-client/downloads/index.html
+https://www.oracle.com/database/technologies/instant-client/downloads.html
 
-Install a C/C++ compiler
-
-Install pkg-config, edit your package config file oci8.pc (examples below), then set environment variable PKG_CONFIG_PATH to oci8.pc file location
-(Or can use Go tag noPkgConfig then setup environment variables CGO_CFLAGS and CGO_LDFLAGS)
-
-Go get with Go version 1.9 or higher
+Then:
 
 ```
 go get github.com/mattn/go-oci8
 ```
 
+go-oci8 does not use cgo. The OCI library is loaded at run time with
+[purego](https://github.com/ebitengine/purego), so no C compiler, SDK headers
+or pkg-config are needed, and it builds with `CGO_ENABLED=0` and cross compiles.
+Go 1.25 or later is required.
+
+The OCI library is looked up on the first connection, in this order:
+
+1. the path in the environment variable `GO_OCI8_LIBRARY`, if set
+2. `$ORACLE_HOME/lib` (`$ORACLE_HOME` or `$ORACLE_HOME/bin` on Windows)
+3. the system library search path: `LD_LIBRARY_PATH` on Linux, `DYLD_LIBRARY_PATH` on macOS, `PATH` on Windows
+
+The library name is `libclntsh.so` on Linux, `libclntsh.dylib` on macOS and `oci.dll` on Windows.
+If it cannot be found, `sql.Open` succeeds but the first connection returns an error.
+
+`CGO_ENABLED=0` builds are supported on linux/amd64, linux/arm64, darwin/amd64,
+darwin/arm64 and windows. On other platforms build with `CGO_ENABLED=1`
+(still no Oracle SDK needed).
+
 Try the simple select example:
 
 https://godoc.org/github.com/mattn/go-oci8#example-package--SqlSelect
-
-If you have a build error it is normaly because of a misconfiguration, make sure to search close issues for help
-
-
-## oci8.pc Examples
-
-### Windows
-
-```
-prefix=/devel/target/XXXXXXXXXXXXXXXXXXXXXXXXXX
-exec_prefix=${prefix}
-libdir=C:/app/instantclient_12_2/sdk/oci/lib/msvc
-includedir=C:/app/instantclient_12_2/sdk/include
-
-glib_genmarshal=glib-genmarshal
-gobject_query=gobject-query
-glib_mkenums=glib-mkenums
-
-Name: oci8
-Description: oci8 library
-Libs: -L${libdir} -loci
-Cflags: -I${includedir}
-Version: 12.2
-```
-
-### Linux
-
-```
-prefix=/devel/target/XXXXXXXXXXXXXXXXXXXXXXXXXX
-exec_prefix=${prefix}
-libdir=/usr/lib/oracle/12.2/client64/lib
-includedir=/usr/include/oracle/12.2/client64
-
-glib_genmarshal=glib-genmarshal
-gobject_query=gobject-query
-glib_mkenums=glib-mkenums
-
-Name: oci8
-Description: oci8 library
-Libs: -L${libdir} -lclntsh
-Cflags: -I${includedir}
-Version: 12.2
-```
-
-### MacOs
-
-Please install `pkg-config` with [`brew`](https://brew.sh/) if not already present.
-Download the instant client and the sdk and unpack it e.g. in your
-`Downloads` folder and create therein a file names `oci8.pc`.
-Please replace `<username>` with your actual username.
-
-```
-prefixdir=/Users/<username>/Downloads/instantclient_12_2/
-libdir=${prefixdir}
-includedir=${prefixdir}/sdk/include
-
-Name: OCI
-Description: Oracle database driver
-Version: 12.2
-Libs: -L${libdir} -lclntsh
-Cflags: -I${includedir}
-```
-
-You also have to set these environment variables
-(e.g. permanently by adding them to your `.bashrc`)
-
-```
-export LD_LIBRARY_PATH=/Users/<username>/Downloads/instantclient_12_2
-export PKG_CONFIG_PATH=/Users/<username>/Downloads/instantclient_12_2
-```
 
 ## SQL Examples
 

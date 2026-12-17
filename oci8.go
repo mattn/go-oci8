@@ -1,8 +1,5 @@
 package oci8
 
-// #include "oci8.go.h"
-import "C"
-
 import (
 	"database/sql/driver"
 	"errors"
@@ -14,6 +11,8 @@ import (
 	"strings"
 	"time"
 	"unsafe"
+
+	"github.com/mattn/go-oci8/internal/oci"
 )
 
 // ParseDSN parses a DSN used to connect to Oracle
@@ -52,8 +51,8 @@ func ParseDSN(dsnString string) (dsn *DSN, err error) {
 		prefetchRows:    0,
 		prefetchMemory:  65536,
 		stmtCacheSize:   0,
-		operationMode:   C.OCI_DEFAULT,
-		transactionMode: C.OCI_TRANS_READWRITE,
+		operationMode:   oci.OCI_DEFAULT,
+		transactionMode: oci.OCI_TRANS_READWRITE,
 		timeLocation:    time.UTC,
 	}
 
@@ -88,11 +87,11 @@ func ParseDSN(dsnString string) (dsn *DSN, err error) {
 		case "isolation":
 			switch v[0] {
 			case "READONLY":
-				dsn.transactionMode = C.OCI_TRANS_READONLY
+				dsn.transactionMode = oci.OCI_TRANS_READONLY
 			case "SERIALIZABLE":
-				dsn.transactionMode = C.OCI_TRANS_SERIALIZABLE
+				dsn.transactionMode = oci.OCI_TRANS_SERIALIZABLE
 			case "DEFAULT":
-				dsn.transactionMode = C.OCI_TRANS_READWRITE
+				dsn.transactionMode = oci.OCI_TRANS_READWRITE
 			default:
 				return nil, fmt.Errorf("Invalid isolation: %v", v[0])
 			}
@@ -106,21 +105,21 @@ func ParseDSN(dsnString string) (dsn *DSN, err error) {
 			if err != nil {
 				return nil, fmt.Errorf("invalid prefetch_rows: %v", v[0])
 			}
-			dsn.prefetchRows = C.ub4(z)
+			dsn.prefetchRows = ub4(z)
 		case "prefetch_memory":
 			z, err := strconv.ParseUint(v[0], 10, 32)
 			if err != nil {
 				return nil, fmt.Errorf("invalid prefetch_memory: %v", v[0])
 			}
-			dsn.prefetchMemory = C.ub4(z)
+			dsn.prefetchMemory = ub4(z)
 		case "as":
 			switch v[0] {
 			case "SYSDBA", "sysdba":
-				dsn.operationMode = C.OCI_SYSDBA
+				dsn.operationMode = oci.OCI_SYSDBA
 			case "SYSASM", "sysasm":
-				dsn.operationMode = C.OCI_SYSASM
+				dsn.operationMode = oci.OCI_SYSASM
 			case "SYSOPER", "sysoper":
-				dsn.operationMode = C.OCI_SYSOPER
+				dsn.operationMode = oci.OCI_SYSOPER
 			default:
 				return nil, fmt.Errorf("Invalid as: %v", v[0])
 			}
@@ -129,7 +128,7 @@ func ParseDSN(dsnString string) (dsn *DSN, err error) {
 			if err != nil {
 				return nil, fmt.Errorf("invalid stmt_cache_size: %v", v[0])
 			}
-			dsn.stmtCacheSize = C.ub4(z)
+			dsn.stmtCacheSize = ub4(z)
 		}
 	}
 
@@ -139,11 +138,11 @@ func ParseDSN(dsnString string) (dsn *DSN, err error) {
 // Commit transaction commit
 func (tx *Tx) Commit() error {
 	tx.conn.inTransaction = false
-	if rv := C.OCITransCommit(
+	if rv := oci.OCITransCommit(
 		tx.conn.svc,
 		tx.conn.errHandle,
 		0,
-	); rv != C.OCI_SUCCESS {
+	); rv != oci.OCI_SUCCESS {
 		return tx.conn.getError(rv)
 	}
 	return nil
@@ -152,11 +151,11 @@ func (tx *Tx) Commit() error {
 // Rollback transaction rollback
 func (tx *Tx) Rollback() error {
 	tx.conn.inTransaction = false
-	if rv := C.OCITransRollback(
+	if rv := oci.OCITransRollback(
 		tx.conn.svc,
 		tx.conn.errHandle,
 		0,
-	); rv != C.OCI_SUCCESS {
+	); rv != oci.OCI_SUCCESS {
 		return tx.conn.getError(rv)
 	}
 	return nil
@@ -170,6 +169,10 @@ func (drv *DriverStruct) Open(dsnString string) (driver.Conn, error) {
 		return nil, err
 	}
 
+	if err = initOCI(); err != nil {
+		return nil, err
+	}
+
 	conn := Conn{
 		operationMode: dsn.operationMode,
 		stmtCacheSize: dsn.stmtCacheSize,
@@ -180,28 +183,28 @@ func (drv *DriverStruct) Open(dsnString string) (driver.Conn, error) {
 	}
 
 	// environment handle
-	var envP *C.OCIEnv
+	var envP *oci.OCIEnv
 	envPP := &envP
-	var result C.sword
-	charset := C.ub2(0)
+	var result sword
+	charset := ub2(0)
 
 	if os.Getenv("NLS_LANG") == "" && os.Getenv("NLS_NCHAR") == "" {
 		charset = defaultCharset
 	}
 
-	result = C.OCIEnvNlsCreate(
-		envPP,          // pointer to a handle to the environment
-		C.OCI_THREADED, // environment mode: https://docs.oracle.com/cd/B28359_01/appdev.111/b28395/oci16rel001.htm#LNOCI87683
-		nil,            // Specifies the user-defined context for the memory callback routines.
-		nil,            // Specifies the user-defined memory allocation function. If mode is OCI_THREADED, this memory allocation routine must be thread-safe.
-		nil,            // Specifies the user-defined memory re-allocation function. If the mode is OCI_THREADED, this memory allocation routine must be thread safe.
-		nil,            // Specifies the user-defined memory free function. If mode is OCI_THREADED, this memory free routine must be thread-safe.
-		0,              // Specifies the amount of user memory to be allocated for the duration of the environment.
-		nil,            // Returns a pointer to the user memory of size xtramemsz allocated by the call for the user.
-		charset,        // The client-side character set for the current environment handle. If it is 0, the NLS_LANG setting is used.
-		charset,        // The client-side national character set for the current environment handle. If it is 0, NLS_NCHAR setting is used.
+	result = oci.OCIEnvNlsCreate(
+		envPP,            // pointer to a handle to the environment
+		oci.OCI_THREADED, // environment mode: https://docs.oracle.com/cd/B28359_01/appdev.111/b28395/oci16rel001.htm#LNOCI87683
+		nil,              // Specifies the user-defined context for the memory callback routines.
+		nil,              // Specifies the user-defined memory allocation function. If mode is OCI_THREADED, this memory allocation routine must be thread-safe.
+		nil,              // Specifies the user-defined memory re-allocation function. If the mode is OCI_THREADED, this memory allocation routine must be thread safe.
+		nil,              // Specifies the user-defined memory free function. If mode is OCI_THREADED, this memory free routine must be thread-safe.
+		0,                // Specifies the amount of user memory to be allocated for the duration of the environment.
+		nil,              // Returns a pointer to the user memory of size xtramemsz allocated by the call for the user.
+		charset,          // The client-side character set for the current environment handle. If it is 0, the NLS_LANG setting is used.
+		charset,          // The client-side national character set for the current environment handle. If it is 0, NLS_NCHAR setting is used.
 	)
-	if result != C.OCI_SUCCESS {
+	if result != oci.OCI_SUCCESS {
 		return nil, errors.New("OCIEnvNlsCreate error")
 	}
 	conn.env = *envPP
@@ -213,164 +216,164 @@ func (drv *DriverStruct) Open(dsnString string) (driver.Conn, error) {
 	defer func(errP *error) {
 		if *errP != nil {
 			if doneSessionBegin {
-				C.OCISessionEnd(
+				oci.OCISessionEnd(
 					conn.svc,
 					conn.errHandle,
 					conn.usrSession,
-					C.OCI_DEFAULT,
+					oci.OCI_DEFAULT,
 				)
 			}
 			if doneLogon {
-				C.OCILogoff(
+				oci.OCILogoff(
 					conn.svc,
 					conn.errHandle,
 				)
 			}
 			if doneServerAttach {
-				C.OCIServerDetach(
+				oci.OCIServerDetach(
 					conn.srv,
 					conn.errHandle,
-					C.OCI_DEFAULT,
+					oci.OCI_DEFAULT,
 				)
 			}
 			if conn.txHandle != nil {
-				C.OCIHandleFree(unsafe.Pointer(conn.txHandle), C.OCI_HTYPE_TRANS)
+				oci.OCIHandleFree(unsafe.Pointer(conn.txHandle), oci.OCI_HTYPE_TRANS)
 				conn.txHandle = nil
 			}
 			if conn.usrSession != nil {
-				C.OCIHandleFree(unsafe.Pointer(conn.usrSession), C.OCI_HTYPE_SESSION)
+				oci.OCIHandleFree(unsafe.Pointer(conn.usrSession), oci.OCI_HTYPE_SESSION)
 				conn.usrSession = nil
 			}
 			if conn.svc != nil {
-				C.OCIHandleFree(unsafe.Pointer(conn.svc), C.OCI_HTYPE_SVCCTX)
+				oci.OCIHandleFree(unsafe.Pointer(conn.svc), oci.OCI_HTYPE_SVCCTX)
 				conn.svc = nil
 			}
 			if conn.srv != nil {
-				C.OCIHandleFree(unsafe.Pointer(conn.srv), C.OCI_HTYPE_SERVER)
+				oci.OCIHandleFree(unsafe.Pointer(conn.srv), oci.OCI_HTYPE_SERVER)
 				conn.srv = nil
 			}
 			if conn.errHandle != nil {
-				C.OCIHandleFree(unsafe.Pointer(conn.errHandle), C.OCI_HTYPE_ERROR)
+				oci.OCIHandleFree(unsafe.Pointer(conn.errHandle), oci.OCI_HTYPE_ERROR)
 				conn.errHandle = nil
 			}
-			C.OCIHandleFree(unsafe.Pointer(conn.env), C.OCI_HTYPE_ENV)
+			oci.OCIHandleFree(unsafe.Pointer(conn.env), oci.OCI_HTYPE_ENV)
 		}
 	}(&err)
 
 	// error handle
 	var handleTemp unsafe.Pointer
 	handle := &handleTemp
-	result = C.OCIHandleAlloc(
+	result = oci.OCIHandleAlloc(
 		unsafe.Pointer(conn.env), // An environment handle
 		handle,                   // Returns a handle
-		C.OCI_HTYPE_ERROR,        // type of handle: https://docs.oracle.com/cd/B28359_01/appdev.111/b28395/oci02bas.htm#LNOCI87581
+		oci.OCI_HTYPE_ERROR,      // type of handle: https://docs.oracle.com/cd/B28359_01/appdev.111/b28395/oci02bas.htm#LNOCI87581
 		0,                        // amount of user memory to be allocated
 		nil,                      // Returns a pointer to the user memory
 	)
-	if result != C.OCI_SUCCESS {
+	if result != oci.OCI_SUCCESS {
 		// TODO: error handle not yet allocated, how to get string error from oracle?
 		err = errors.New("allocate error handle error")
 		return nil, err
 	}
-	conn.errHandle = (*C.OCIError)(*handle)
+	conn.errHandle = (*oci.OCIError)(*handle)
 
 	connectString := cString(dsn.Connect)
-	defer C.free(unsafe.Pointer(connectString))
+	defer oci.Free(unsafe.Pointer(connectString))
 	username := cString(dsn.Username)
-	defer C.free(unsafe.Pointer(username))
+	defer oci.Free(unsafe.Pointer(username))
 	password := cString(dsn.Password)
-	defer C.free(unsafe.Pointer(password))
+	defer oci.Free(unsafe.Pointer(password))
 
 	if useOCISessionBegin {
 		// server handle
-		handle, _, err = conn.ociHandleAlloc(C.OCI_HTYPE_SERVER, 0)
+		handle, _, err = conn.ociHandleAlloc(oci.OCI_HTYPE_SERVER, 0)
 		if err != nil {
 			return nil, fmt.Errorf("allocate server handle error: %v", err)
 		}
-		conn.srv = (*C.OCIServer)(*handle)
+		conn.srv = (*oci.OCIServer)(*handle)
 
 		if len(dsn.Connect) < 1 {
-			result = C.OCIServerAttach(
-				conn.srv,       // uninitialized server handle, which gets initialized by this call. Passing in an initialized server handle causes an error.
-				conn.errHandle, // error handle
-				nil,            // connect string or a service point
-				0,              // length of the database server
-				C.OCI_DEFAULT,  // mode of operation: OCI_DEFAULT or OCI_CPOOL
+			result = oci.OCIServerAttach(
+				conn.srv,        // uninitialized server handle, which gets initialized by this call. Passing in an initialized server handle causes an error.
+				conn.errHandle,  // error handle
+				nil,             // connect string or a service point
+				0,               // length of the database server
+				oci.OCI_DEFAULT, // mode of operation: OCI_DEFAULT or OCI_CPOOL
 			)
 		} else {
-			result = C.OCIServerAttach(
-				conn.srv,                // uninitialized server handle, which gets initialized by this call. Passing in an initialized server handle causes an error.
-				conn.errHandle,          // error handle
-				connectString,           // connect string or a service point
-				C.sb4(len(dsn.Connect)), // length of the database server
-				C.OCI_DEFAULT,           // mode of operation: OCI_DEFAULT or OCI_CPOOL
+			result = oci.OCIServerAttach(
+				conn.srv,              // uninitialized server handle, which gets initialized by this call. Passing in an initialized server handle causes an error.
+				conn.errHandle,        // error handle
+				connectString,         // connect string or a service point
+				sb4(len(dsn.Connect)), // length of the database server
+				oci.OCI_DEFAULT,       // mode of operation: OCI_DEFAULT or OCI_CPOOL
 			)
 		}
-		if result != C.OCI_SUCCESS {
+		if result != oci.OCI_SUCCESS {
 			err = conn.getError(result)
 			return nil, conn.getError(result)
 		}
 		doneServerAttach = true
 
 		// service handle
-		handle, _, err = conn.ociHandleAlloc(C.OCI_HTYPE_SVCCTX, 0)
+		handle, _, err = conn.ociHandleAlloc(oci.OCI_HTYPE_SVCCTX, 0)
 		if err != nil {
 			return nil, fmt.Errorf("allocate service handle error: %v", err)
 		}
-		conn.svc = (*C.OCISvcCtx)(*handle)
+		conn.svc = (*oci.OCISvcCtx)(*handle)
 
 		// sets the server context attribute of the service context
-		err = conn.ociAttrSet(unsafe.Pointer(conn.svc), C.OCI_HTYPE_SVCCTX, unsafe.Pointer(conn.srv), 0, C.OCI_ATTR_SERVER)
+		err = conn.ociAttrSet(unsafe.Pointer(conn.svc), oci.OCI_HTYPE_SVCCTX, unsafe.Pointer(conn.srv), 0, oci.OCI_ATTR_SERVER)
 		if err != nil {
 			return nil, fmt.Errorf("server context attribute set error: %v", err)
 		}
 
 		// user session handle
-		handle, _, err = conn.ociHandleAlloc(C.OCI_HTYPE_SESSION, 0)
+		handle, _, err = conn.ociHandleAlloc(oci.OCI_HTYPE_SESSION, 0)
 		if err != nil {
 			return nil, fmt.Errorf("allocate user session handle error: %v", err)
 		}
-		conn.usrSession = (*C.OCISession)(*handle)
+		conn.usrSession = (*oci.OCISession)(*handle)
 
-		credentialType := C.ub4(C.OCI_CRED_EXT)
+		credentialType := ub4(oci.OCI_CRED_EXT)
 		if len(dsn.Username) > 0 {
 			// specifies a username to use for authentication
-			err = conn.ociAttrSet(unsafe.Pointer(conn.usrSession), C.OCI_HTYPE_SESSION, unsafe.Pointer(username), C.ub4(len(dsn.Username)), C.OCI_ATTR_USERNAME)
+			err = conn.ociAttrSet(unsafe.Pointer(conn.usrSession), oci.OCI_HTYPE_SESSION, unsafe.Pointer(username), ub4(len(dsn.Username)), oci.OCI_ATTR_USERNAME)
 			if err != nil {
 				return nil, fmt.Errorf("username attribute set error: %v", err)
 			}
 
 			// specifies a password to use for authentication
-			err = conn.ociAttrSet(unsafe.Pointer(conn.usrSession), C.OCI_HTYPE_SESSION, unsafe.Pointer(password), C.ub4(len(dsn.Password)), C.OCI_ATTR_PASSWORD)
+			err = conn.ociAttrSet(unsafe.Pointer(conn.usrSession), oci.OCI_HTYPE_SESSION, unsafe.Pointer(password), ub4(len(dsn.Password)), oci.OCI_ATTR_PASSWORD)
 			if err != nil {
 				return nil, fmt.Errorf("password attribute set error: %v", err)
 			}
 
-			credentialType = C.OCI_CRED_RDBMS
+			credentialType = oci.OCI_CRED_RDBMS
 		}
 
-		result = C.OCISessionBegin(
+		result = oci.OCISessionBegin(
 			conn.svc,           // service context
 			conn.errHandle,     // error handle
 			conn.usrSession,    // user session context
 			credentialType,     // type of credentials to use for establishing the user session: OCI_CRED_RDBMS or OCI_CRED_EXT
 			conn.operationMode, // mode of operation. https://docs.oracle.com/cd/B28359_01/appdev.111/b28395/oci16rel001.htm#LNOCI87690
 		)
-		if result != C.OCI_SUCCESS && result != C.OCI_SUCCESS_WITH_INFO {
+		if result != oci.OCI_SUCCESS && result != oci.OCI_SUCCESS_WITH_INFO {
 			err = conn.getError(result)
 			return nil, err
 		}
 		doneSessionBegin = true
 
 		// sets the authentication context attribute of the service context
-		err = conn.ociAttrSet(unsafe.Pointer(conn.svc), C.OCI_HTYPE_SVCCTX, unsafe.Pointer(conn.usrSession), 0, C.OCI_ATTR_SESSION)
+		err = conn.ociAttrSet(unsafe.Pointer(conn.svc), oci.OCI_HTYPE_SVCCTX, unsafe.Pointer(conn.usrSession), 0, oci.OCI_ATTR_SESSION)
 		if err != nil {
 			return nil, fmt.Errorf("authentication context attribute set error: %v", err)
 		}
 
 		if dsn.stmtCacheSize > 0 {
 			stmtCacheSize := dsn.stmtCacheSize
-			err = conn.ociAttrSet(unsafe.Pointer(conn.svc), C.OCI_HTYPE_SVCCTX, unsafe.Pointer(&stmtCacheSize), 0, C.OCI_ATTR_STMTCACHESIZE)
+			err = conn.ociAttrSet(unsafe.Pointer(conn.svc), oci.OCI_HTYPE_SVCCTX, unsafe.Pointer(&stmtCacheSize), 0, oci.OCI_ATTR_STMTCACHESIZE)
 			if err != nil {
 				return nil, fmt.Errorf("stmt cache size attribute set error: %v", err)
 			}
@@ -378,20 +381,20 @@ func (drv *DriverStruct) Open(dsnString string) (driver.Conn, error) {
 
 	} else {
 
-		var svcCtxP *C.OCISvcCtx
+		var svcCtxP *oci.OCISvcCtx
 		svcCtxPP := &svcCtxP
-		result = C.OCILogon(
-			conn.env,                 // environment handle
-			conn.errHandle,           // error handle
-			svcCtxPP,                 // service context pointer
-			username,                 // user name. Must be in the encoding specified by the charset parameter of a previous call to OCIEnvNlsCreate().
-			C.ub4(len(dsn.Username)), // length of user name, in number of bytes, regardless of the encoding
-			password,                 // user's password. Must be in the encoding specified by the charset parameter of a previous call to OCIEnvNlsCreate().
-			C.ub4(len(dsn.Password)), // length of password, in number of bytes, regardless of the encoding.
-			connectString,            // name of the database to connect to. Must be in the encoding specified by the charset parameter of a previous call to OCIEnvNlsCreate().
-			C.ub4(len(dsn.Connect)),  // length of dbname, in number of bytes, regardless of the encoding.
+		result = oci.OCILogon(
+			conn.env,               // environment handle
+			conn.errHandle,         // error handle
+			svcCtxPP,               // service context pointer
+			username,               // user name. Must be in the encoding specified by the charset parameter of a previous call to OCIEnvNlsCreate().
+			ub4(len(dsn.Username)), // length of user name, in number of bytes, regardless of the encoding
+			password,               // user's password. Must be in the encoding specified by the charset parameter of a previous call to OCIEnvNlsCreate().
+			ub4(len(dsn.Password)), // length of password, in number of bytes, regardless of the encoding.
+			connectString,          // name of the database to connect to. Must be in the encoding specified by the charset parameter of a previous call to OCIEnvNlsCreate().
+			ub4(len(dsn.Connect)),  // length of dbname, in number of bytes, regardless of the encoding.
 		)
-		if result != C.OCI_SUCCESS && result != C.OCI_SUCCESS_WITH_INFO {
+		if result != oci.OCI_SUCCESS && result != oci.OCI_SUCCESS_WITH_INFO {
 			err = conn.getError(result)
 			return nil, err
 		}
@@ -400,14 +403,14 @@ func (drv *DriverStruct) Open(dsnString string) (driver.Conn, error) {
 	}
 
 	// Create transaction context.
-	handle, _, err = conn.ociHandleAlloc(C.OCI_HTYPE_TRANS, 0)
+	handle, _, err = conn.ociHandleAlloc(oci.OCI_HTYPE_TRANS, 0)
 	if err != nil {
 		return nil, fmt.Errorf("allocate transaction handle error: %v", err)
 	}
-	conn.txHandle = (*C.OCITrans)(*handle)
+	conn.txHandle = (*oci.OCITrans)(*handle)
 
 	// Set transaction context attribute of the service context.
-	err = conn.ociAttrSet(unsafe.Pointer(conn.svc), C.OCI_HTYPE_SVCCTX, *handle, 0, C.OCI_ATTR_TRANS)
+	err = conn.ociAttrSet(unsafe.Pointer(conn.svc), oci.OCI_HTYPE_SVCCTX, *handle, 0, oci.OCI_ATTR_TRANS)
 	if err != nil {
 		return nil, fmt.Errorf("service context attribute set error: %v", err)
 	}
